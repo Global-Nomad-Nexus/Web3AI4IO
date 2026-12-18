@@ -34,14 +34,15 @@ class SyncTests(unittest.TestCase):
         self.files = {"release_manifest.json": remote(manifest), "README.md": remote(sync.card({}))}
         for row in json.loads(manifest)["files"]:
             self.files[row["dataset_path"]] = SimpleNamespace(
-                size=row["bytes"], lfs=SimpleNamespace(sha256=row["sha256"]))
+                size=row["bytes"], blob_id=None, lfs=SimpleNamespace(sha256=row["sha256"]))
         self.api = Mock()
         self.api.dataset_info.side_effect = self.info
         self.api.create_commit.side_effect = self.commit
+        (self.root / "README.md").write_bytes(sync.card({}))
         self.api.hf_hub_download.return_value = str(self.root / "index.json")
 
     def info(self, *args, **kwargs):
-        return SimpleNamespace(sha="base", siblings=[
+        return SimpleNamespace(sha="base" if kwargs["revision"] == "main" else kwargs["revision"], siblings=[
             SimpleNamespace(rfilename=name, **vars(item)) for name, item in self.files.items()
         ])
 
@@ -55,7 +56,10 @@ class SyncTests(unittest.TestCase):
                 data = data.read_bytes()
             if name == sync.INDEX:
                 (self.root / "index.json").write_bytes(data)
+            if name == "README.md":
+                (self.root / name).write_bytes(data)
             self.files[name] = remote(data, lfs=name.endswith(".parquet"))
+        self.api.hf_hub_download.side_effect = lambda repo, name, **kw: self.root / Path(name).name
         return SimpleNamespace(oid="result")
 
     def run_sync(self, batches, publish=True):
@@ -155,3 +159,47 @@ class SyncTests(unittest.TestCase):
         (self.build / "runner.py").touch()
         with self.assertRaises(ValueError):
             sync.artifact_files(self.build)
+
+    def test_same_size_git_file_drift_blocks_publication(self):
+        name = "metadata/events.csv"
+        data = b"x" * self.files[name].size
+        self.files[name] = remote(data)
+        (self.root / "events.csv").write_bytes(data)
+        self.api.hf_hub_download.return_value = str(self.root / "events.csv")
+        with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
+            self.run_sync([self.batch])
+        self.api.create_commit.assert_not_called()
+
+    def test_plan_cannot_overwrite_original_data(self):
+        with patch.object(sync, "prepare", return_value=({}, {"metadata/events.csv": b"x"})):
+            with self.assertRaisesRegex(ValueError, "protected path"):
+                self.run_sync([])
+        self.api.create_commit.assert_not_called()
+
+    def test_unexpected_hub_edit_detected_after_commit(self):
+        def edit(**kwargs):
+            result = self.commit(**kwargs)
+            item = self.files["metadata/events.csv"]
+            self.files["metadata/events.csv"] = remote(b"x" * item.size)
+            return result
+
+        self.api.create_commit.side_effect = edit
+        with self.assertRaisesRegex(ValueError, "Published paths"):
+            self.run_sync([self.batch])
+
+    def test_card_readback_is_required(self):
+        def corrupt(**kwargs):
+            result = self.commit(**kwargs)
+            (self.root / "README.md").write_bytes(b"stale")
+            return result
+
+        self.api.create_commit.side_effect = corrupt
+        with self.assertRaisesRegex(ValueError, "Downloaded file differs"):
+            self.run_sync([self.batch])
+
+    def test_orphan_in_existing_index_blocks_publication(self):
+        self.run_sync([self.batch])
+        self.files["updates/run-456/other.csv"] = remote(b"orphan")
+        with self.assertRaisesRegex(ValueError, "Unindexed"):
+            self.run_sync([])
+        self.assertEqual(self.api.create_commit.call_count, 1)

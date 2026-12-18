@@ -6,14 +6,19 @@ export MPLCONFIGDIR := $(REPO)/reproduction/.mplconfig
 .DEFAULT_GOAL := reproduce
 export SOURCE_DATE_EPOCH ?= 0
 
-.PHONY: verify-paper teaser archive tables figures manifest verify identity tests reproduce paper all \
+.PHONY: verify-paper teaser archive tables figures manifest verify check-release identity tests reproduce paper all \
 	agentic-v2-dry-run agentic-v2-smoke agentic-v2-run agentic-v2-score agentic-v2-verify \
 	agentic-v2-all agentic-v2-configure agentic-v2-clear-credentials \
 	telegram-audit-dry-run telegram-audit-run telegram-audit-score telegram-audit-verify \
 	agentic-v2-matched
 
-verify: identity tests
+verify: identity tests check-release
+
+check-release:
 	$(PYTHON) reproduction/verify.py
+ifeq ($(wildcard PACKAGE_MANIFEST.sha256),)
+	$(PYTHON) -m unittest discover -s dataset/tests -p 'test_sync_huggingface.py'
+endif
 
 tests:
 	$(PYTHON) -m pytest -q reproduction/tests

@@ -15,7 +15,7 @@ The lockfile supports Python 3.11–3.14. The first sync may download Python and
 
 | Goal | Command | What to expect |
 | --- | --- | --- |
-| Check the saved release | `make verify` | SHA-256 checks, statistical tests, identity scan and model record checks |
+| Check the saved release | `make verify` | SHA-256 checks, statistical tests, identity scan, model record checks and offline publication tests |
 | Rebuild tables | `make tables` | Two LaTeX files in `reproduction/build/tabs/` |
 | Redraw figures | `make figures` | Nine charts in PDF, PNG and SVG, plus the overview in SVG and PNG under `reproduction/build/figs/` |
 | Run all three steps | `make reproduce` | Checks the release first, then compares both rebuilt tables byte for byte and checks the expected figure files |

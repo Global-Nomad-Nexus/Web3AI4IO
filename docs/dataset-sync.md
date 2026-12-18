@@ -43,18 +43,18 @@ The sync job checks the successful upstream run and consumes its artifact as dat
 | Successful build artifact | `updates/run-<run-id>/` |
 | File inventory with sizes and SHA-256 digests | `updates/index.json` |
 
-The [v1 manifest](../dataset/huggingface/release_manifest.json) is the baseline for the study. The sync compares the release metadata, published paths, roles, byte counts and SHA-256 digests with the Hub manifest at a fixed revision. Local source paths may reflect older directory names. It then checks all listed file sizes and available LFS digests before writing. It leaves v1 files and other Hub paths untouched. The original sample counts stay labelled v1. New batches may overlap, so check observation dates and token identifiers before combining data.
+The [v1 manifest](../dataset/huggingface/release_manifest.json) is the baseline for the study. The sync compares the release metadata, published paths, roles, byte counts and SHA-256 digests with the Hub manifest at a fixed revision. Local source paths may reflect older directory names. It checks the size and SHA-256 of every v1 file before writing. The runner reads small Git files at that revision and uses Hub SHA-256 metadata for LFS files. It leaves v1 files and other Hub paths untouched. The original sample counts stay labelled v1. New batches may overlap, so check observation dates and token identifiers before combining data.
 
 Every push to `main` reconciles the card and published data releases. Release notifications dispatch the workflow on `main`. If another workflow creates a release with `GITHUB_TOKEN`, [GitHub can suppress the release event](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Use the artifact route or explicitly dispatch the sync on `main` after release creation.
 
 ## Verify or recover
 
-Each run stages only new batches and commits the data, index and card together against the previously read Hub revision. It checks the resulting revision and prints its identifier. Record that identifier with any analysis. Repeating the same batch creates no new commit.
+Each run stages only new batches and commits the data, index and card together against the previously read Hub revision. It compares the complete file list and object identifiers before and after the commit, verifies the batch index and reads back the new README byte for byte. An unexpected change fails the job. Inspect the printed revision before retrying a failed readback, since the commit may already exist. Record that identifier with any analysis. Repeating the same batch creates no new commit.
 
 If a batch changes under an existing identifier, restore the original release assets and publish the correction with a fresh tag. If a build handoff fails, rerun the failed sync before its artifact expires. A baseline mismatch or concurrent Hub edit stops publication. Compare the two revisions before retrying. Never regenerate the study manifest just to bypass a mismatch.
 
 For local tests without credentials, run
 
 ```sh
-python3 -m unittest discover -s dataset/tests -p 'test_sync_huggingface.py'
+make check-release
 ```

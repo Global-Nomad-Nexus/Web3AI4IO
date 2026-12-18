@@ -84,21 +84,28 @@ def inventory(info):
     return {f.rfilename: f for f in info.siblings}
 
 
+def read_verified(api, revision, name, entry):
+    path = api.hf_hub_download(DATASET, name, repo_type="dataset", revision=revision)
+    data = Path(path).read_bytes()
+    if not matches(entry, data):
+        raise ValueError(f"Downloaded file differs from Hub revision: {name}")
+    return data
+
+
 def read_index(api, info, files):
     if INDEX not in files:
         if any(p.startswith("updates/") for p in files):
             raise ValueError("Existing updates have no index. Review the dataset before syncing.")
         return {}
-    path = api.hf_hub_download(DATASET, INDEX, repo_type="dataset", revision=info.sha)
-    data = Path(path).read_bytes()
-    if not matches(files[INDEX], data):
-        raise ValueError("Unexpected index digest")
-    index = json.loads(data)
+    index = json.loads(read_verified(api, info.sha, INDEX, files[INDEX]))
+    unindexed = {name for name in files if name.startswith("updates/") and name != INDEX}
     for tag, records in index.items():
         if not (TAG.fullmatch(tag) or re.fullmatch(r"run-[0-9]+", tag)) or not records:
             raise ValueError("Invalid dataset batch")
         for name, record in records.items():
-            remote = files.get(f"updates/{tag}/{name}")
+            path = f"updates/{tag}/{name}"
+            unindexed.discard(path)
+            remote = files.get(path)
             if not NAME.fullmatch(name) or not remote or remote.size != record["bytes"]:
                 raise ValueError(f"Missing or changed batch file: {tag}/{name}")
             if remote.lfs:
@@ -107,6 +114,8 @@ def read_index(api, info, files):
                 valid = remote.blob_id == record["git_blob"]
             if not valid:
                 raise ValueError(f"Batch content changed on the Hub: {tag}/{name}")
+    if unindexed:
+        raise ValueError("Unindexed files on the Hub. Review updates/ before syncing.")
     return index
 
 
@@ -126,7 +135,8 @@ def card(index):
     return text.encode()
 
 
-def prepare(index, batches, remote, tmp):
+def prepare(previous, batches, remote, tmp):
+    index = previous.copy()
     changes = {}
     for tag, assets in batches:
         if not (TAG.fullmatch(tag) or re.fullmatch(r"run-[0-9]+", tag)):
@@ -162,7 +172,7 @@ def prepare(index, batches, remote, tmp):
     readme = card(index)
     if not matches(remote.get("README.md"), readme):
         changes["README.md"] = readme
-    return changes
+    return index, changes
 
 
 def verify_baseline(api, info, files):
@@ -174,19 +184,45 @@ def verify_baseline(api, info, files):
     if not info.sha or not entry or not entry.size or entry.size > 1024 * 1024:
         raise ValueError("Missing or unexpected v1 manifest on the Hub")
     if not matches(entry, baseline):
-        path = api.hf_hub_download(DATASET, name, repo_type="dataset", revision=info.sha)
-        data = Path(path).read_bytes()
-        if not matches(entry, data):
-            raise ValueError("The downloaded manifest does not match its Hub revision")
+        data = read_verified(api, info.sha, name, entry)
         renamed = compare_manifests(manifest, json.loads(data))
         print(f"Matched v1 records after accounting for {renamed} local source path changes.")
     lfs_count = 0
-    for row in records.values():
-        remote = files.get(row["dataset_path"])
-        if not remote or remote.size != row["bytes"] or (remote.lfs and remote.lfs.sha256 != row["sha256"]):
-            raise ValueError(f"Check the v1 file on the Hub: {row['dataset_path']}")
-        lfs_count += bool(remote.lfs)
-    print(f"Verified {len(manifest['files'])} v1 sizes and {lfs_count} LFS digests.")
+    for name, row in records.items():
+        remote = files.get(name)
+        if not remote or remote.size != row["bytes"]:
+            raise ValueError(f"Missing or resized v1 file: {name}")
+        if remote.lfs:
+            digest = remote.lfs.sha256
+            lfs_count += 1
+        else:
+            digest = hashlib.sha256(read_verified(api, info.sha, name, remote)).hexdigest()
+        if digest != row["sha256"]:
+            raise ValueError(f"SHA-256 mismatch for v1 file: {name}")
+    print(f"Verified {len(records)} v1 sizes and SHA-256 digests "
+          f"({lfs_count} LFS, {len(records) - lfs_count} Git).")
+
+
+def identity(file):
+    return file.size, file.blob_id, file.lfs.sha256 if file.lfs else None
+
+
+def verify_result(api, revision, before, planned, index):
+    result = api.dataset_info(DATASET, revision=revision, files_metadata=True)
+    after = inventory(result)
+    if result.sha != revision or before.keys() - after.keys():
+        raise ValueError("Unexpected Hub revision or deleted files")
+    changed = {name for name, entry in after.items()
+               if name not in before or identity(entry) != identity(before[name])}
+    if changed != set(planned):
+        raise ValueError("Published paths differ from the sync plan")
+    if read_index(api, result, after) != index:
+        raise ValueError("Published batch index differs from the sync plan")
+    data = read_verified(api, revision, "README.md", after["README.md"])
+    if data != card(index):
+        raise ValueError("Published README.md differs from the dataset card")
+    print(f"Verified README.md at {revision} (SHA-256 {hashlib.sha256(data).hexdigest()}).")
+    print(f"Verified {len(before.keys() - changed)} unchanged files including v1 and its manifest.")
 
 
 def sync(api, add, batches, publish):
@@ -195,7 +231,10 @@ def sync(api, add, batches, publish):
     verify_baseline(api, info, files)
     index = read_index(api, info, files)
     with tempfile.TemporaryDirectory() as tmp:
-        changes = prepare(index, batches, files, Path(tmp))
+        index, changes = prepare(index, batches, files, Path(tmp))
+        for name in changes:
+            if name not in {"README.md", INDEX} and (name in files or not name.startswith("updates/")):
+                raise ValueError(f"Refusing to write protected path: {name}")
         print(f"{len(changes)} changed files. Target: {DATASET} at {info.sha}")
         for path in changes:
             print(f"  {path}")
@@ -211,10 +250,7 @@ def sync(api, add, batches, publish):
             commit_description=f"https://github.com/{REPO}/commit/{revision}",
             operations=[add(path_in_repo=name, path_or_fileobj=content) for name, content in changes.items()],
         )
-        result = api.dataset_info(DATASET, revision=commit.oid, files_metadata=True)
-        updated = inventory(result)
-        if read_index(api, result, updated) != index or not matches(updated.get("README.md"), card(index)):
-            raise ValueError("Published revision failed verification")
+        verify_result(api, commit.oid, files, changes, index)
         print(f"Verified dataset revision {commit.oid}")
 
 
