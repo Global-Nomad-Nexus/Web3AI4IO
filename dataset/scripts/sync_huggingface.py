@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from release_manifest import compare_manifests, manifest_files
+
 REPO = "Global-Nomad-Nexus/Web3AI4IO"
 DATASET = "kl41r3/web3ai4io-multichain-launchpad"
 SOURCE = Path(__file__).resolve().parents[1] / "huggingface"
@@ -166,6 +168,7 @@ def prepare(index, batches, remote, tmp):
 def verify_baseline(api, info, files):
     baseline = (SOURCE / "release_manifest.json").read_bytes()
     manifest = json.loads(baseline)
+    records = manifest_files(manifest)
     name = "release_manifest.json"
     entry = files.get(name)
     if not info.sha or not entry or not entry.size or entry.size > 1024 * 1024:
@@ -175,24 +178,10 @@ def verify_baseline(api, info, files):
         data = Path(path).read_bytes()
         if not matches(entry, data):
             raise ValueError("The downloaded manifest does not match its Hub revision")
-        published = json.loads(data)
-        local_rows, hub_rows = manifest["files"], published["files"]
-        if len(local_rows) != len(hub_rows):
-            raise ValueError(f"v1 file count differs: GitHub {len(local_rows)}, Hub {len(hub_rows)}")
-        renamed = 0
-        for expected, actual in zip(local_rows, hub_rows, strict=True):
-            # Only the checkout path can change when the code tree is reorganized.
-            if not isinstance(actual.get("source_path"), str) or not actual["source_path"]:
-                raise ValueError("Missing v1 source path")
-            renamed += actual["source_path"] != expected["source_path"]
-            actual["source_path"] = expected["source_path"]
-            if actual != expected:
-                raise ValueError(f"Published record differs: {expected['dataset_path']}")
-        if published != manifest:
-            raise ValueError("v1 release metadata differs")
+        renamed = compare_manifests(manifest, json.loads(data))
         print(f"Matched v1 records after accounting for {renamed} local source path changes.")
     lfs_count = 0
-    for row in manifest["files"]:
+    for row in records.values():
         remote = files.get(row["dataset_path"])
         if not remote or remote.size != row["bytes"] or (remote.lfs and remote.lfs.sha256 != row["sha256"]):
             raise ValueError(f"Check the v1 file on the Hub: {row['dataset_path']}")

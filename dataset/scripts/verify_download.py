@@ -5,15 +5,13 @@ import hashlib
 import json
 from pathlib import Path
 
+from release_manifest import manifest_files
+
 MANIFEST = Path(__file__).resolve().parents[1] / "huggingface" / "release_manifest.json"
 
 
 def verify(root, manifest, selected):
-    files = {entry["dataset_path"]: entry for entry in manifest["files"]}
-    if not files or len(files) != manifest["file_count"] or len(files) != len(manifest["files"]):
-        raise ValueError("Incomplete manifest or duplicate paths")
-    if sum(item["bytes"] for item in files.values()) != manifest["total_bytes"]:
-        raise ValueError("Incorrect byte total in manifest")
+    files = manifest_files(manifest)
     errors = []
     for name in selected or files:
         if name not in files:

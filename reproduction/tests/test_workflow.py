@@ -82,3 +82,10 @@ def test_invalid_checksum_entries_are_rejected(tmp_path, monkeypatch):
     errors = []
     verify.check_checksums(errors)
     assert [error.split()[0] for error in errors] == ["duplicate", "malformed", "unexpected"]
+
+
+@pytest.mark.parametrize("name", ["../data", "/tmp/file", "a//b", "updates/x", "README.md", "a\\b"])
+def test_invalid_manifest_paths_fail_before_reading(tmp_path, name):
+    entry = {"dataset_path": name, "bytes": 0, "sha256": "0" * 64}
+    with pytest.raises(ValueError):
+        verify_download(tmp_path, {"files": [entry], "file_count": 1, "total_bytes": 0}, [])
