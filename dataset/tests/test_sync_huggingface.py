@@ -240,7 +240,7 @@ class CollectionTests(unittest.TestCase):
         for chain in d.CHAINS:
             contract, events = next(iter(d.CHAINS[chain][3].items()))
             log = dict(address=contract, topics=[next(iter(events)), "0x"+address],
-                       blockNumber="0xa", logIndex="0x1", data="0x"+("0"*64 if chain=="bnb" else "")+address,
+                       blockNumber="0xa", blockTimestamp=hex(1797465600), logIndex="0x1", data="0x"+("0"*64 if chain=="bnb" else "")+address,
                        blockHash="0x"+"e"*64, transactionHash="0x"+"d"*64)
             row = d.event_row(chain, d.START, log, 10, 11)
             self.assertEqual(row[3], ("41" if chain == "tron" else "0x") + token)
@@ -248,11 +248,41 @@ class CollectionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     d.event_row(chain, d.START, bad, 10, 11)
 
+    def test_full_page_is_split_into_non_overlapping_ranges(self):
+        call = Mock(side_effect=[[{}] * 1000, ["a"], ["b"]])
+        self.assertEqual(list(sync.daily.scan_logs(call, "contract", ["topic"], 3, 6)), ["a", "b"])
+        queries = [args.args[1][0] for args in call.call_args_list]
+        self.assertEqual([(q["fromBlock"], q["toBlock"]) for q in queries],
+                         [("0x3", "0x6"), ("0x3", "0x4"), ("0x5", "0x6")])
+
     def test_no_commit_after_collection_failure(self):
         api = Mock()
         api.dataset_info.return_value = SimpleNamespace(sha="base", siblings=[])
-        with patch.object(sync, "verify_baseline"), patch.object(sync.daily, "pending_days", return_value=[sync.daily.START]), \
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(sync, "verify_baseline"), \
+                patch.object(sync.daily, "pending_days", return_value=[sync.daily.START]), \
                 patch.object(sync.daily, "collect", side_effect=RuntimeError("incomplete")):
             with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                sync.sync(api, SimpleNamespace, [], True, collect=True)
+        api.create_commit.assert_not_called()
+
+    def test_cross_day_hash_mismatch_prevents_publication(self):
+        d = sync.daily
+        api = Mock()
+        api.dataset_info.return_value = SimpleNamespace(sha="base", siblings=[])
+
+        def collect(day, folder):
+            folder.mkdir()
+            end = "a" * 64
+            start = "b" * 64
+            csv = "utc_day,chain,first_block,first_hash,exclusive_end_block,exclusive_end_hash\n"
+            block = (day - d.START).days
+            for chain in d.CHAINS:
+                csv += f"{day},{chain},{block},0x{start},{block+1},0x{end}\n"
+            (folder / "coverage.csv").write_text(csv)
+
+        with contextlib.redirect_stdout(io.StringIO()), patch.object(sync, "verify_baseline"), \
+                patch.object(d, "pending_days", return_value=[d.START, d.START + d.DAY]), \
+                patch.object(d, "collect", side_effect=collect):
+            with self.assertRaisesRegex(ValueError, "boundaries"):
                 sync.sync(api, SimpleNamespace, [], True, collect=True)
         api.create_commit.assert_not_called()

@@ -255,10 +255,20 @@ def sync(api, add, batches, publish, collect=False):
             dates = daily.pending_days(index, datetime.now(timezone.utc))
             print(f"Pending daily batches: {len(dates)}", flush=True)
             batches = list(batches)
+            previous = None
+            if dates and dates[0] > daily.START:
+                prior = dates[0] - daily.DAY
+                path = f"updates/daily-{prior}/coverage.csv"
+                data = read_verified(api, info.sha, path, files[path])
+                previous = daily.coverage_edges(data, prior, "exclusive_end")
             for day in dates:
                 tag = f"daily-{day}"
                 folder = Path(tmp) / tag
                 daily.collect(day, folder)
+                coverage = (folder / "coverage.csv").read_bytes()
+                if previous and daily.coverage_edges(coverage, day, "first") != previous:
+                    raise ValueError(f"Daily block boundaries do not meet at {day}")
+                previous = daily.coverage_edges(coverage, day, "exclusive_end")
                 batches.append((tag, artifact_files(folder)))
         index, changes = prepare(index, batches, files, Path(tmp))
         for name in changes:

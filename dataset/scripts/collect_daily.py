@@ -3,6 +3,7 @@
 import argparse
 import csv
 import hashlib
+import io
 import json
 import re
 import subprocess
@@ -37,7 +38,7 @@ CHAINS = {
     }),
 }
 FIELDS = ("chain", "utc_day", "event", "token_hex", "block_number", "block_hash",
-          "transaction_hash", "log_index", "contract", "topics", "data")
+          "transaction_hash", "log_index", "contract", "topics", "data", "block_time_utc")
 
 
 def pending_days(index, now):
@@ -114,6 +115,9 @@ def event_row(chain, day, log, left, right):
     data = log["data"].lower()
     if not re.fullmatch(r"0x(?:[0-9a-f]{64})*", data):
         raise ValueError("Invalid event data")
+    stamp = datetime.fromtimestamp(int(log["blockTimestamp"], 16), timezone.utc)
+    if stamp.date() != day:
+        raise ValueError("Log timestamp falls outside the requested UTC day")
     token = ""
     if event != "NewImplementation":
         if event in ("TokenCreated", "TokenLaunched"):
@@ -125,7 +129,23 @@ def event_row(chain, day, log, left, right):
             raise ValueError("Invalid token address")
         token = ("41" if chain == "tron" else "0x") + address[-40:]
     return (chain, day.isoformat(), event, token, number, word(log["blockHash"]),
-            word(log["transactionHash"]), index, contract, "|".join(topics), data)
+            word(log["transactionHash"]), index, contract, "|".join(topics), data, stamp.strftime("%Y-%m-%dT%H:%M:%SZ"))
+
+
+def scan_logs(call, contract, events, left, right):
+    query = {"address": contract, "topics": [list(events)],
+             "fromBlock": hex(left), "toBlock": hex(right)}
+    logs = call("eth_getLogs", [query])
+    if not isinstance(logs, list):
+        raise ValueError("Invalid log response")
+    if len(logs) < 1000:
+        yield from logs
+        return
+    if left == right:
+        raise ValueError(f"Possibly truncated log response at {left}")
+    mid = (left + right) // 2
+    yield from scan_logs(call, contract, events, left, mid)
+    yield from scan_logs(call, contract, events, mid + 1, right)
 
 
 def collect_chain(chain, day, folder):
@@ -145,14 +165,14 @@ def collect_chain(chain, day, folder):
     for left in range(first[0], end_block[0], size):
         right = min(left + size, end_block[0]) - 1
         for contract, events in contracts.items():
-            query = {"address": contract, "topics": [list(events)],
-                     "fromBlock": hex(left), "toBlock": hex(right)}
-            logs = call("eth_getLogs", [query])
-            if not isinstance(logs, list) or len(logs) >= 1000:
-                raise ValueError(f"Invalid or possibly truncated {chain} response at {left}")
-            for log in logs:
+            for log in scan_logs(call, contract, events, left, right):
+                if "blockTimestamp" not in log:
+                    _, timestamp, digest = header(call, int(log["blockNumber"], 16))
+                    if digest != word(log["blockHash"]):
+                        raise ValueError("Log does not match its block")
+                    log = dict(log, blockTimestamp=hex(timestamp))
                 row = event_row(chain, day, log, left, right)
-                key = row[4], row[7]
+                key = row[4], row[7], row[6]
                 if row[8] != contract or key in rows:
                     raise ValueError(f"Unexpected contract or duplicate {chain} event")
                 rows[key] = row
@@ -168,6 +188,14 @@ def collect_chain(chain, day, folder):
           flush=True)
     return [day, chain, chain_id, url, first[0], first[2], end_block[0], end_block[2],
             size, json.dumps(contracts, sort_keys=True), len(rows), digest]
+
+
+def coverage_edges(data, day, edge):
+    records = list(csv.DictReader(io.StringIO(data.decode("utf-8"))))
+    if (len(records) != len(CHAINS) or {row["chain"] for row in records} != set(CHAINS)
+            or any(row["utc_day"] != day.isoformat() for row in records)):
+        raise ValueError("Daily coverage does not match the requested chains and date")
+    return {row["chain"]: (int(row[edge + "_block"]), word(row[edge + "_hash"])) for row in records}
 
 
 def collect(day, folder):

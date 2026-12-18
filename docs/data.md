@@ -15,6 +15,10 @@ A launch is the moment a new token appears on a platform. A trading pool holds a
 
 For BNB Chain, exclude zero timestamps and dates outside the verified window from time trends. For BNB Chain and TRON, a pool that did not appear by the last observation could still open later.
 
+## Which data are updated daily?
+
+Starting 17 December 2026 UTC, [daily event files](dataset-sync.md#daily-collection) follow selected launch contracts on Base, BNB Chain and TRON. The time gap after each v1 window is unobserved. The v1 tables and Solana cohort remain fixed. Use the daily coverage file to distinguish a missing day from a day with zero results.
+
 ## How should I handle a missing observation?
 
 Check the coverage ledger before replacing missing values with zero.
