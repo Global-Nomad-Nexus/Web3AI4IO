@@ -43,7 +43,7 @@ The sync job checks the successful upstream run and consumes its artifact as dat
 | Successful build artifact | `updates/run-<run-id>/` |
 | File inventory with sizes and SHA-256 digests | `updates/index.json` |
 
-The [v1 manifest](../dataset/huggingface/release_manifest.json) is the baseline for the study. The sync checks its exact bytes, all listed file sizes and available LFS digests before writing. It leaves v1 files and other Hub paths untouched. The original sample counts stay labelled v1. New batches may overlap, so check observation dates and token identifiers before combining data.
+The [v1 manifest](../dataset/huggingface/release_manifest.json) is the baseline for the study. The sync compares the release metadata, published paths, roles, byte counts and SHA-256 digests with the Hub manifest at a fixed revision. Local source paths may reflect older directory names. It then checks all listed file sizes and available LFS digests before writing. It leaves v1 files and other Hub paths untouched. The original sample counts stay labelled v1. New batches may overlap, so check observation dates and token identifiers before combining data.
 
 Every push to `main` reconciles the card and published data releases. Release notifications dispatch the workflow on `main`. If another workflow creates a release with `GITHUB_TOKEN`, [GitHub can suppress the release event](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Use the artifact route or explicitly dispatch the sync on `main` after release creation.
 

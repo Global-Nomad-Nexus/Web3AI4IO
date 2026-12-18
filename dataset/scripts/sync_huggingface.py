@@ -163,16 +163,47 @@ def prepare(index, batches, remote, tmp):
     return changes
 
 
+def verify_baseline(api, info, files):
+    baseline = (SOURCE / "release_manifest.json").read_bytes()
+    manifest = json.loads(baseline)
+    name = "release_manifest.json"
+    entry = files.get(name)
+    if not info.sha or not entry or not entry.size or entry.size > 1024 * 1024:
+        raise ValueError("Missing or unexpected v1 manifest on the Hub")
+    if not matches(entry, baseline):
+        path = api.hf_hub_download(DATASET, name, repo_type="dataset", revision=info.sha)
+        data = Path(path).read_bytes()
+        if not matches(entry, data):
+            raise ValueError("The downloaded manifest does not match its Hub revision")
+        published = json.loads(data)
+        local_rows, hub_rows = manifest["files"], published["files"]
+        if len(local_rows) != len(hub_rows):
+            raise ValueError(f"v1 file count differs: GitHub {len(local_rows)}, Hub {len(hub_rows)}")
+        renamed = 0
+        for expected, actual in zip(local_rows, hub_rows, strict=True):
+            # Only the checkout path can change when the code tree is reorganized.
+            if not isinstance(actual.get("source_path"), str) or not actual["source_path"]:
+                raise ValueError("Missing v1 source path")
+            renamed += actual["source_path"] != expected["source_path"]
+            actual["source_path"] = expected["source_path"]
+            if actual != expected:
+                raise ValueError(f"Published record differs: {expected['dataset_path']}")
+        if published != manifest:
+            raise ValueError("v1 release metadata differs")
+        print(f"Matched v1 records after accounting for {renamed} local source path changes.")
+    lfs_count = 0
+    for row in manifest["files"]:
+        remote = files.get(row["dataset_path"])
+        if not remote or remote.size != row["bytes"] or (remote.lfs and remote.lfs.sha256 != row["sha256"]):
+            raise ValueError(f"Check the v1 file on the Hub: {row['dataset_path']}")
+        lfs_count += bool(remote.lfs)
+    print(f"Verified {len(manifest['files'])} v1 sizes and {lfs_count} LFS digests.")
+
+
 def sync(api, add, batches, publish):
     info = api.dataset_info(DATASET, revision="main", files_metadata=True)
     files = inventory(info)
-    baseline = (SOURCE / "release_manifest.json").read_bytes()
-    if not info.sha or not matches(files.get("release_manifest.json"), baseline):
-        raise ValueError("The Hub v1 manifest differs from GitHub or is missing. Reconcile before publishing.")
-    for entry in json.loads(baseline)["files"]:
-        remote = files.get(entry["dataset_path"])
-        if not remote or remote.size != entry["bytes"] or (remote.lfs and remote.lfs.sha256 != entry["sha256"]):
-            raise ValueError(f"Check the v1 file on the Hub: {entry['dataset_path']}")
+    verify_baseline(api, info, files)
     index = read_index(api, info, files)
     with tempfile.TemporaryDirectory() as tmp:
         changes = prepare(index, batches, files, Path(tmp))

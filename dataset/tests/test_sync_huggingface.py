@@ -1,6 +1,8 @@
 """Offline tests for publication. No Hub credentials or bulk data required."""
 
+import contextlib
 import hashlib
+import io
 import json
 import sys
 import tempfile
@@ -20,6 +22,7 @@ def remote(data, lfs=False):
 
 class SyncTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
@@ -83,6 +86,34 @@ class SyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "content changed"):
             self.run_sync([])
         self.assertEqual(self.api.create_commit.call_count, 1)
+
+    def test_original_source_layout_is_compatible(self):
+        name = "release_manifest.json"
+        original = json.loads((sync.SOURCE / name).read_bytes())
+        original["files"][0]["source_path"] = "data_pipeline/old-name"
+        payload = json.dumps(original).encode()
+        (self.root / name).write_bytes(payload)
+        self.files[name] = remote(payload)
+        self.api.hf_hub_download.return_value = str(self.root / name)
+        self.run_sync([], publish=False)
+        self.api.hf_hub_download.assert_called_once_with(
+            sync.DATASET, name, repo_type="dataset", revision="base")
+        self.api.create_commit.assert_not_called()
+
+    def test_manifest_changes_other_than_source_paths_are_rejected(self):
+        name = "release_manifest.json"
+        for field in ["sha256", "bytes", "dataset_path", "role", "release"]:
+            with self.subTest(field=field):
+                manifest = json.loads((sync.SOURCE / name).read_bytes())
+                record = manifest if field == "release" else manifest["files"][0]
+                record[field] = "changed"
+                payload = json.dumps(manifest).encode()
+                (self.root / name).write_bytes(payload)
+                self.files[name] = remote(payload)
+                self.api.hf_hub_download.return_value = str(self.root / name)
+                with self.assertRaises(ValueError):
+                    self.run_sync([self.batch])
+        self.api.create_commit.assert_not_called()
 
     def test_incomplete_v1_blocks_publication(self):
         self.files.pop("metadata/events.csv")
