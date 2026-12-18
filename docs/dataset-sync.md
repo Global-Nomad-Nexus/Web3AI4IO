@@ -18,7 +18,7 @@ GitHub exchanges an OpenID Connect identity for a short-lived Hub token. No pers
 
 ## Daily collection
 
-At **03:37 UTC** the same workflow checks for missing UTC days from **17 December 2026** onwards. The `HF_SYNC_ENABLED` and `HF_COLLECT_ENABLED` repository variables must both equal `true`. Set the latter to `false` to pause scheduled collection while keeping ordinary sync active. The runner uses public read-only JSON-RPC, the existing Trusted Publisher and temporary storage. No long-lived API key, local machine or public data artifact is needed.
+At **03:37 UTC** the same workflow checks for missing UTC days from **17 December 2026** onwards. The `HF_SYNC_ENABLED` and `HF_COLLECT_ENABLED` repository variables must both equal `true`. Set the latter to `false` to pause scheduled collection while keeping ordinary sync active. The runner uses public read-only JSON-RPC for finalized boundaries and Base and TRON logs. BNB logs come from the [SQD finalized archive](https://docs.sqd.dev/en/portal/evm/api) with both boundary hashes cross-checked against PublicNode. The job uses the existing Trusted Publisher and temporary storage. No long-lived API key, local machine or public data artifact is needed.
 
 | File inside `updates/daily-YYYY-MM-DD/` | Source and scope |
 | --- | --- |

@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from web3ai4io_dataset import contracts as c
 
+BNB_ARCHIVE = "https://portal.sqd.dev/datasets/binance-mainnet/finalized-stream"
 START = date(2026, 12, 17)
 DAY = timedelta(days=1)
 DAILY = re.compile(r"daily-([0-9]{4}-[0-9]{2}-[0-9]{2})")
@@ -25,7 +26,7 @@ CHAINS = {
     "base": (8453, "https://base-rpc.publicnode.com", 9000, {
         c.CLANKER_FACTORY: {c.CLANKER_CREATED: "TokenCreated"},
     }),
-    "bnb": (56, "https://bsc-rpc.publicnode.com", 9000, {
+    "bnb": (56, "https://bsc-rpc.publicnode.com", 50000, {
         m["address"]: {m["token_create_topic"]: "TokenCreate", m["lifecycle_topic"]: m["lifecycle_event"]}
         for m in c.MANAGERS
     }),
@@ -148,6 +149,61 @@ def scan_logs(call, contract, events, left, right):
     yield from scan_logs(call, contract, events, mid + 1, right)
 
 
+def archive_page(body):
+    request = urllib.request.Request(BNB_ARCHIVE, data=json.dumps(body).encode(), headers={
+        "Content-Type": "application/json", "User-Agent": "Web3AI4IO-research/1",
+    })
+    for delay in (0, 3, 10, 30):
+        time.sleep(delay)
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                return [json.loads(line) for line in response if line.strip()]
+        except (OSError, ValueError) as exc:
+            failure = str(exc)
+    raise RuntimeError(f"BNB archive query failed: {failure}")
+
+
+def archive_logs(contracts, first, end, size):
+    # Include the exclusive end header for an independent RPC hash check.
+    cursor = first[0]
+    while cursor <= end[0]:
+        stop = min(cursor + size - 1, end[0])
+        page = archive_page({
+            "type": "evm", "fromBlock": cursor, "toBlock": stop,
+            "fields": {"block": {"number": True, "hash": True, "timestamp": True},
+                       "log": {k: True for k in ("logIndex", "transactionHash", "address", "topics", "data")}},
+            "logs": [{"address": [address], "topic0": list(events)} for address, events in contracts.items()],
+        })
+        if not page or page[0]["header"]["number"] != cursor:
+            raise ValueError("Missing first BNB archive block")
+        for item in page:
+            block = item["header"]
+            n = block["number"]
+            if not cursor <= n <= stop:
+                raise ValueError("Unordered BNB archive blocks")
+            cursor = n + 1
+            for boundary_block in (first, end):
+                if n == boundary_block[0] and (n, block["timestamp"], word(block["hash"])) != boundary_block:
+                    raise ValueError("BNB archive and RPC disagree on the UTC boundary")
+            if n < end[0]:
+                for log in item.get("logs", []):
+                    yield dict(log, blockNumber=hex(n), blockHash=block["hash"],
+                               blockTimestamp=hex(block["timestamp"]), logIndex=hex(log["logIndex"]))
+
+
+def logs_for_day(chain, call, contracts, first, end_block, size):
+    if chain == "bnb":
+        yield from archive_logs(contracts, first, end_block, size)
+        return
+    for left in range(first[0], end_block[0], size):
+        right = min(left + size, end_block[0]) - 1
+        for contract, events in contracts.items():
+            for log in scan_logs(call, contract, events, left, right):
+                if log["address"].lower() != contract or not left <= int(log["blockNumber"], 16) <= right:
+                    raise ValueError(f"Unexpected {chain} contract or block")
+                yield log
+
+
 def collect_chain(chain, day, folder):
     chain_id, url, size, contracts = CHAINS[chain]
 
@@ -162,20 +218,17 @@ def collect_chain(chain, day, folder):
     if first[0] >= end_block[0]:
         raise ValueError(f"Empty block range for {chain}")
     rows = {}
-    for left in range(first[0], end_block[0], size):
-        right = min(left + size, end_block[0]) - 1
-        for contract, events in contracts.items():
-            for log in scan_logs(call, contract, events, left, right):
-                if "blockTimestamp" not in log:
-                    _, timestamp, digest = header(call, int(log["blockNumber"], 16))
-                    if digest != word(log["blockHash"]):
-                        raise ValueError("Log does not match its block")
-                    log = dict(log, blockTimestamp=hex(timestamp))
-                row = event_row(chain, day, log, left, right)
-                key = row[4], row[7], row[6]
-                if row[8] != contract or key in rows:
-                    raise ValueError(f"Unexpected contract or duplicate {chain} event")
-                rows[key] = row
+    for log in logs_for_day(chain, call, contracts, first, end_block, size):
+        if "blockTimestamp" not in log:
+            _, timestamp, digest = header(call, int(log["blockNumber"], 16))
+            if digest != word(log["blockHash"]):
+                raise ValueError("Log does not match its block")
+            log = dict(log, blockTimestamp=hex(timestamp))
+        row = event_row(chain, day, log, first[0], end_block[0] - 1)
+        key = row[4], row[7], row[6]
+        if key in rows:
+            raise ValueError(f"Duplicate {chain} event")
+        rows[key] = row
     if header(call, first[0]) != first or header(call, end_block[0]) != end_block:
         raise ValueError(f"Chain changed while scanning {chain}")
     output = folder / f"{chain}.csv"
@@ -186,7 +239,7 @@ def collect_chain(chain, day, folder):
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     print(f"Daily {day} {chain}: blocks [{first[0]}, {end_block[0]}), {len(rows)} logs, SHA-256 {digest}",
           flush=True)
-    return [day, chain, chain_id, url, first[0], first[2], end_block[0], end_block[2],
+    return [day, chain, chain_id, url, BNB_ARCHIVE if chain == "bnb" else url, first[0], first[2], end_block[0], end_block[2],
             size, json.dumps(contracts, sort_keys=True), len(rows), digest]
 
 
@@ -206,7 +259,7 @@ def collect(day, folder):
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     with (folder / "coverage.csv").open("x", newline="", encoding="utf-8") as stream:
         writer = csv.writer(stream, lineterminator="\n")
-        writer.writerow(["utc_day", "chain", "chain_id", "rpc", "first_block", "first_hash",
+        writer.writerow(["utc_day", "chain", "chain_id", "rpc", "log_source", "first_block", "first_hash",
                          "exclusive_end_block", "exclusive_end_hash", "chunk_size", "filters",
                          "rows", "sha256", "github_commit"])
         for record in records:

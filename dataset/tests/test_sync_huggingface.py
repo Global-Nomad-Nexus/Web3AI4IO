@@ -286,3 +286,17 @@ class CollectionTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "boundaries"):
                 sync.sync(api, SimpleNamespace, [], True, collect=True)
         api.create_commit.assert_not_called()
+
+    def test_archive_continues_short_pages_and_excludes_end_block(self):
+        d = sync.daily
+        def block(n):
+            return {"header": {"number": n, "timestamp": n, "hash": "0x"+"a"*64},
+                    "logs": [{"logIndex": 0}]}
+        first, end = (1, 1, "0x"+"a"*64), (4, 4, "0x"+"a"*64)
+        with patch.object(d, "archive_page", side_effect=[[block(1)], [block(2), block(4)]]) as read:
+            logs = list(d.archive_logs({}, first, end, 10))
+            self.assertEqual([r["blockNumber"] for r in logs], ["0x1", "0x2"])
+            self.assertEqual(read.call_args.args[0]["fromBlock"], 2)
+        with patch.object(d, "archive_page", return_value=[block(1), block(4)]):
+            with self.assertRaisesRegex(ValueError, "disagree"):
+                list(d.archive_logs({}, first, (4, 4, "0x"+"b"*64), 10))
