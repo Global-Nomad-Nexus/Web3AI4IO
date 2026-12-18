@@ -75,6 +75,16 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(self.api.create_commit.call_count, 1)
         self.assertIn("updates/run-123/launches.csv", self.files)
 
+    def test_daily_inventory_is_immutable_across_runs(self):
+        for chain in ("base", "bnb", "tron", "coverage"):
+            (self.root / f"{chain}.csv").write_bytes(b"chain,day\n")
+        assets = {p.name: (*sync.file_hashes(p)[:2], p) for p in self.root.glob("*.csv")}
+        batch = ("daily-2026-12-17", assets)
+        self.run_sync([batch])
+        self.run_sync([batch])
+        self.assertEqual(self.api.create_commit.call_count, 1)
+        self.assertIn("Daily contract events", (self.root / "README.md").read_text())
+
     def test_only_card_changes(self):
         self.files["README.md"] = remote(b"older card")
         self.run_sync([])
@@ -203,3 +213,46 @@ class SyncTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unindexed"):
             self.run_sync([])
         self.assertEqual(self.api.create_commit.call_count, 1)
+
+
+class CollectionTests(unittest.TestCase):
+    def test_utc_grace_catchup_and_deduplication(self):
+        d = sync.daily
+        now = d.datetime(2026, 12, 18, 1, 59, tzinfo=d.timezone.utc)
+        self.assertEqual(d.pending_days({}, now), [])
+        self.assertEqual(d.pending_days({}, now.replace(hour=2)), [d.START])
+        index = {"daily-2026-12-17": {}, "run-9": {}}
+        self.assertEqual(d.pending_days(index, now.replace(hour=3)), [])
+        self.assertEqual(d.pending_days(index, now + 6*d.DAY), [d.START + d.DAY, d.START + 2*d.DAY])
+        with self.assertRaises(ValueError):
+            d.pending_days({"daily-2026-12-18": {}}, now + 6*d.DAY)
+
+    def test_boundary_includes_first_of_repeated_timestamps(self):
+        def call(method, params):
+            n = int(params[0], 16)
+            return {"number": hex(n), "timestamp": hex(n // 3), "hash": "0x" + "a"*64}
+        self.assertEqual(sync.daily.boundary(call, 101, (700, 233, ""))[0], 303)
+
+    def test_token_fields_and_removed_logs(self):
+        d = sync.daily
+        token = "ab" * 20
+        address = "0" * 24 + token
+        for chain in d.CHAINS:
+            contract, events = next(iter(d.CHAINS[chain][3].items()))
+            log = dict(address=contract, topics=[next(iter(events)), "0x"+address],
+                       blockNumber="0xa", logIndex="0x1", data="0x"+("0"*64 if chain=="bnb" else "")+address,
+                       blockHash="0x"+"e"*64, transactionHash="0x"+"d"*64)
+            row = d.event_row(chain, d.START, log, 10, 11)
+            self.assertEqual(row[3], ("41" if chain == "tron" else "0x") + token)
+            for bad in [dict(log, removed=True), dict(log, blockNumber="0xc")]:
+                with self.assertRaises(ValueError):
+                    d.event_row(chain, d.START, bad, 10, 11)
+
+    def test_no_commit_after_collection_failure(self):
+        api = Mock()
+        api.dataset_info.return_value = SimpleNamespace(sha="base", siblings=[])
+        with patch.object(sync, "verify_baseline"), patch.object(sync.daily, "pending_days", return_value=[sync.daily.START]), \
+                patch.object(sync.daily, "collect", side_effect=RuntimeError("incomplete")):
+            with self.assertRaisesRegex(RuntimeError, "incomplete"):
+                sync.sync(api, SimpleNamespace, [], True, collect=True)
+        api.create_commit.assert_not_called()

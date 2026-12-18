@@ -6,8 +6,10 @@ import json
 import re
 import subprocess
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
+import collect_daily as daily
 from release_manifest import compare_manifests, manifest_files
 
 REPO = "Global-Nomad-Nexus/Web3AI4IO"
@@ -92,6 +94,10 @@ def read_verified(api, revision, name, entry):
     return data
 
 
+def valid_batch(tag):
+    return TAG.fullmatch(tag) or re.fullmatch(r"run-[0-9]+", tag) or daily.DAILY.fullmatch(tag)
+
+
 def read_index(api, info, files):
     if INDEX not in files:
         if any(p.startswith("updates/") for p in files):
@@ -100,8 +106,10 @@ def read_index(api, info, files):
     index = json.loads(read_verified(api, info.sha, INDEX, files[INDEX]))
     unindexed = {name for name in files if name.startswith("updates/") and name != INDEX}
     for tag, records in index.items():
-        if not (TAG.fullmatch(tag) or re.fullmatch(r"run-[0-9]+", tag)) or not records:
+        if not valid_batch(tag) or not records:
             raise ValueError("Invalid dataset batch")
+        if daily.DAILY.fullmatch(tag) and set(records) != {"base.csv", "bnb.csv", "tron.csv", "coverage.csv"}:
+            raise ValueError("Incomplete daily inventory")
         for name, record in records.items():
             path = f"updates/{tag}/{name}"
             unindexed.discard(path)
@@ -128,6 +136,18 @@ def card(index):
                  f"[File sizes and checksums]({url}/blob/main/{INDEX})\n\n"
                  "The counts above describe the original v1 sample. Additional files may cover "
                  "overlapping periods. Check the dates and token IDs before combining them.\n\n")
+        dates = sorted(tag[6:] for tag in index if daily.DAILY.fullmatch(tag))
+        if dates:
+            extra += (f"**Daily contract events · {dates[0]} to {dates[-1]} UTC**\n\n"
+                      f"[Latest day]({url}/tree/main/updates/daily-{dates[-1]}) · "
+                      f"[Collection method](https://github.com/{REPO}/blob/main/docs/dataset-sync.md#daily-collection)\n\n"
+                      "| File | What each row records |\n| --- | --- |\n"
+                      "| base.csv | Clanker v4 token creation |\n"
+                      "| bnb.csv | Four.meme token creation, trade stops or liquidity additions |\n"
+                      "| tron.csv | SunPump token creation, launch or contract upgrade |\n"
+                      "| coverage.csv | Block boundaries, filters, row count and checksum for one chain |\n\n"
+                      "These are raw logs from selected contracts. There is a gap after v1. "
+                      "Solana remains a historical sample. A header-only file means the query returned no matching logs.\n\n")
         anchor = "## Choose a file"
         if anchor not in text:
             raise ValueError("Missing dataset card insertion point")
@@ -139,7 +159,7 @@ def prepare(previous, batches, remote, tmp):
     index = previous.copy()
     changes = {}
     for tag, assets in batches:
-        if not (TAG.fullmatch(tag) or re.fullmatch(r"run-[0-9]+", tag)):
+        if not valid_batch(tag):
             raise ValueError("Unsafe batch name")
         if not all(NAME.fullmatch(name) for name in assets):
             raise ValueError("Unsafe batch file name")
@@ -225,12 +245,21 @@ def verify_result(api, revision, before, planned, index):
     print(f"Verified {len(before.keys() - changed)} unchanged files including v1 and its manifest.")
 
 
-def sync(api, add, batches, publish):
+def sync(api, add, batches, publish, collect=False):
     info = api.dataset_info(DATASET, revision="main", files_metadata=True)
     files = inventory(info)
     verify_baseline(api, info, files)
     index = read_index(api, info, files)
     with tempfile.TemporaryDirectory() as tmp:
+        if collect:
+            dates = daily.pending_days(index, datetime.now(timezone.utc))
+            print(f"Pending daily batches: {len(dates)}", flush=True)
+            batches = list(batches)
+            for day in dates:
+                tag = f"daily-{day}"
+                folder = Path(tmp) / tag
+                daily.collect(day, folder)
+                batches.append((tag, artifact_files(folder)))
         index, changes = prepare(index, batches, files, Path(tmp))
         for name in changes:
             if name not in {"README.md", INDEX} and (name in files or not name.startswith("updates/")):
@@ -259,15 +288,16 @@ def main():
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--publish", action="store_true", help="Write changes. Default is a dry run.")
+    parser.add_argument("--collect", action="store_true", help="Scan missing closed UTC days")
     parser.add_argument("--artifact", type=Path)
     parser.add_argument("--run-id", type=int)
     args = parser.parse_args()
     if bool(args.artifact) != bool(args.run_id) or (args.run_id is not None and args.run_id <= 0):
         parser.error("Supply --artifact with a positive --run-id")
-    batches = list(releases())
+    batches = [] if args.collect else list(releases())
     if args.artifact:
         batches.append((f"run-{args.run_id}", artifact_files(args.artifact)))
-    sync(HfApi(), CommitOperationAdd, batches, args.publish)
+    sync(HfApi(), CommitOperationAdd, batches, args.publish, args.collect)
 
 
 if __name__ == "__main__":

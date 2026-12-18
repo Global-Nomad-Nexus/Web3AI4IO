@@ -10,6 +10,8 @@ from typing import Any
 
 import requests
 
+from .contracts import MANAGERS
+
 
 DEFAULT_RPC_URL = "https://bsc.rpc.sentio.xyz"
 DEFAULT_STATE_RPC_URL = "https://bsc-mainnet.public.blastapi.io"
@@ -19,26 +21,6 @@ POOL_CREATED_V3_TOPIC = "0x783cca1c0412dd0d695e784568c96da2e9c22ff989357a2e8b1d9
 MINT_V3_TOPIC = "0x7a53080ba414158be7ec69b987b5fb7d07dee101fe85488f0853ae16239d0bde"
 WBNB = "0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c"
 NATIVE_BNB = "0x0000000000000000000000000000000000000000"
-MANAGERS = (
-    {
-        "version": "v1",
-        "address": "0xec4549cadce5da21df6e6422d448034b5233bfbc",
-        "deployment_block": 40_138_454,
-        "token_create_topic": "0x396d5e902b675b032348d3d2e9517ee8f0c4a926603fbc075d3d282ff00cad20",
-        "lifecycle_event": "TradeStop",
-        "lifecycle_topic": "0x8f9ab4bd7eff0d085f91575d50cd83f97aa5258e24ded7630d4fd6739e857132",
-        "fields": 8,
-    },
-    {
-        "version": "v2",
-        "address": "0x5c952063c7fc8610ffdb798152d69f0b9550762b",
-        "deployment_block": 41_983_675,
-        "token_create_topic": "0x396d5e902b675b032348d3d2e9517ee8f0c4a926603fbc075d3d282ff00cad20",
-        "lifecycle_event": "LiquidityAdded",
-        "lifecycle_topic": "0xc18aa71171b358b706fe3dd345299685ba21a5316c66ffa9e319268b033c44b0",
-        "fields": 8,
-    },
-)
 
 
 class Rpc:

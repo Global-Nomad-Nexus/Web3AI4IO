@@ -1,6 +1,8 @@
 name: Sync Hugging Face dataset
 
 on:
+  schedule:
+    - cron: '37 3 * * *'
   push:
     branches: [main]
   release:
@@ -11,6 +13,10 @@ on:
     types: [completed]
   workflow_dispatch:
     inputs:
+      collect:
+        description: Collect missing complete UTC days for Base, BNB Chain and TRON
+        type: boolean
+        default: false
       publish:
         description: Write verified changes to Hugging Face
         type: boolean
@@ -36,6 +42,7 @@ jobs:
     if: >-
       github.repository == 'Global-Nomad-Nexus/Web3AI4IO' && github.ref == 'refs/heads/main' &&
       github.event_name != 'release' &&
+      (github.event_name != 'schedule' || vars.HF_COLLECT_ENABLED == 'true') &&
       (github.event_name != 'workflow_run' ||
        (github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
@@ -80,9 +87,11 @@ jobs:
           HF_OIDC_RESOURCE: datasets/kl41r3/web3ai4io-multichain-launchpad
           HF_HOME: ${{ runner.temp }}/hf
           BUILD_ID: ${{ github.event.workflow_run.id }}
+          COLLECT: ${{ github.event_name == 'schedule' || inputs.collect }}
           PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         run: |
           args=()
+          if [[ "$COLLECT" == true ]]; then args+=(--collect); fi
           if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
           if [[ -n "$BUILD_ID" ]]; then args+=(--artifact "$RUNNER_TEMP/hf-dataset" --run-id "$BUILD_ID"); fi
           python dataset/scripts/sync_huggingface.py "${args[@]}"
