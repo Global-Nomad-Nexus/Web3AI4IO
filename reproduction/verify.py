@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import hashlib
 import json
@@ -10,7 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paths import ARCHIVED, CHECKSUMS, MANIFEST, PAPER, REPRO
+from paths import ARCHIVED, CHECKSUMS, GENERATED, MANIFEST, PAPER, REPRO
 
 EXPECTED = {
     "solana_outcomes": 832941,
@@ -120,7 +121,10 @@ def check_manuscript(errors: list[str]) -> None:
         fail("manuscript still presents the legacy self-confidence field as calibration evidence", errors)
     if "reasoning calibration" in tex or "most stable pooled safeguard" in tex:
         fail("manuscript still uses an unsupported V2 calibration or stability formulation", errors)
-    claim = (PAPER / "tabs" / "tab_claim_evidence.tex").read_text(encoding="utf-8")
+
+
+def check_claims(errors: list[str]) -> None:
+    claim = (GENERATED / "tab_claim_evidence.tex").read_text(encoding="utf-8")
     if "Creator-fee rule incidence" not in claim:
         fail("claim-evidence table missing creator-fee row", errors)
     if "generated from archived artifacts" not in claim:
@@ -131,19 +135,26 @@ def check_manuscript(errors: list[str]) -> None:
 
 def check_checksums(errors: list[str]) -> None:
     if not CHECKSUMS.exists():
-        fail("checksums.sha256 missing; run generate_manifest.py", errors)
+        fail("checksums.sha256 missing. Restore it from the release.", errors)
         return
+    required = {p for p in ARCHIVED.rglob("*") if p.is_file() and p.name != "index.json"}
+    required.update({MANIFEST, REPRO / "scope.json", GENERATED / "tab_data_scope.tex",
+                     GENERATED / "tab_claim_evidence.tex", REPRO / "figures/teaser_figure_original.svg",
+                     REPRO / "figures/teaser_figure_original.png"})
     for line in CHECKSUMS.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         digest, rel = line.split("  ", 1)
         path = REPRO / rel
-        if not path.exists():
+        required.discard(path)
+        if not path.is_file():
             fail(f"checksum target missing: {rel}", errors)
             continue
         actual = sha256(path)
         if actual != digest:
             fail(f"checksum mismatch: {rel}", errors)
+    for path in sorted(required):
+        fail(f"missing checksum: {path.relative_to(REPRO)}", errors)
 
 
 def check_prompt_hash_note(errors: list[str]) -> None:
@@ -376,7 +387,7 @@ def check_telegram_replication_outputs(errors: list[str]) -> None:
         fail("Telegram score manifest call count drifted", errors)
 
 
-def check_artifact_manifest(errors: list[str]) -> None:
+def check_artifact_manifest(errors: list[str], *, built: bool, paper: bool) -> None:
     if not MANIFEST.exists():
         fail("artifact manifest missing", errors)
         return
@@ -388,24 +399,41 @@ def check_artifact_manifest(errors: list[str]) -> None:
         for item in row["output"].split(";")
         if item.strip()
     }
-    tex = (PAPER / "neurips_2026.tex").read_text(encoding="utf-8")
-    appendix = PAPER / "figs" / "fig_application_appendix.tex"
-    if appendix.exists():
-        tex += "\n" + appendix.read_text(encoding="utf-8")
-    included_figures = {
-        f"paper/{match}" for match in re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+)\}", tex)
-    }
-    missing_figures = sorted(included_figures - outputs)
-    if missing_figures:
-        fail(f"manifest missing included figures: {missing_figures}", errors)
+    if paper:
+        tex = (PAPER / "neurips_2026.tex").read_text(encoding="utf-8")
+        appendix = PAPER / "figs" / "fig_application_appendix.tex"
+        if appendix.exists():
+            tex += "\n" + appendix.read_text(encoding="utf-8")
+        included_figures = {
+            f"paper/{match}" for match in re.findall(r"\\includegraphics(?:\[[^]]*\])?\{([^}]+)\}", tex)
+        }
+        missing_figures = sorted(included_figures - outputs)
+        if missing_figures:
+            fail(f"manifest missing included figures: {missing_figures}", errors)
+        for name in included_figures:
+            if not (PAPER / name.removeprefix("paper/")).is_file():
+                fail(f"missing manuscript graphic: {name}", errors)
+    if built:
+        for row in rows:
+            if row["object_type"] not in {"figure", "legacy_figure", "table"}:
+                continue
+            for name in row["output"].split(";"):
+                path = PAPER / name.strip().removeprefix("paper/")
+                if not path.is_file() or not path.stat().st_size:
+                    fail(f"missing or empty output: {path}", errors)
+                elif row["object_type"] == "table" and path.read_bytes() != (GENERATED / path.name).read_bytes():
+                    fail(f"rebuilt table differs from reference: {path.name}", errors)
     numerical_rows = [row for row in rows if row["object_type"].startswith("number")]
     if len(numerical_rows) < 17:
         fail(f"numerical claim ledger is incomplete: {len(numerical_rows)} rows", errors)
     svg = PAPER / "figs" / "teaser_figure.svg"
     teaser_source = REPRO / "figures" / "teaser_figure_original.drawio.xml"
     teaser_wrapper = REPRO / "figures" / "teaser_figure_print.html"
-    if not svg.exists():
-        fail("teaser SVG export is missing", errors)
+    if built:
+        for suffix in (".svg", ".png"):
+            target = svg.with_suffix(suffix)
+            if not target.is_file() or not target.stat().st_size:
+                fail(f"overview export missing: {target.name}", errors)
     if not teaser_source.exists() or "<mxfile" not in teaser_source.read_text(encoding="utf-8"):
         fail("editable original draw.io teaser source is missing", errors)
     if not teaser_wrapper.exists() or "297mm 151.8mm" not in teaser_wrapper.read_text(encoding="utf-8"):
@@ -413,22 +441,38 @@ def check_artifact_manifest(errors: list[str]) -> None:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--built", action="store_true", help="compare the rebuilt outputs with the release")
+    parser.add_argument("--paper", action="store_true", help="require the manuscript and its figures")
+    args = parser.parse_args()
     errors: list[str] = []
+    check_checksums(errors)
+    if errors:
+        print("VERIFY FAILED", *errors, sep="\n  - ")
+        return 1
     check_release_counts(errors)
     check_estimates(errors)
-    check_manuscript(errors)
-    check_checksums(errors)
+    check_claims(errors)
+    if args.paper:
+        if not (PAPER / "neurips_2026.tex").is_file():
+            print(f"VERIFY FAILED: manuscript missing in {PAPER}")
+            return 1
+        check_manuscript(errors)
     check_agent_outputs(errors)
     check_agentic_v2_outputs(errors)
     check_telegram_replication_outputs(errors)
-    check_artifact_manifest(errors)
+    check_artifact_manifest(errors, built=args.built or args.paper, paper=args.paper)
     check_prompt_hash_note(errors)
     if errors:
         print("VERIFY FAILED")
         for item in errors:
             print(f"  - {item}")
         return 1
-    print("VERIFY PASSED")
+    print("VERIFY PASSED for archived evidence and reference tables")
+    if args.built or args.paper:
+        print(f"Rebuilt outputs checked in {PAPER}")
+    if args.paper:
+        print("Manuscript checked")
     return 0
 
 

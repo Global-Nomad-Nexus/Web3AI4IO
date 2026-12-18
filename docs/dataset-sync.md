@@ -1,0 +1,60 @@
+# Publish dataset updates from GitHub
+
+The [sync workflow](../.github/workflows/sync-huggingface.yml) sends the [dataset card](../dataset/huggingface/README.md) and new data batches to the existing [Hugging Face dataset](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad). It runs on a GitHub-hosted machine. The computer that pushed the code can be offline.
+
+## Enable once
+
+1. In the [dataset settings](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad/settings), add a [Trusted Publisher](https://huggingface.co/docs/hub/trusted-publishers) for GitHub Actions. Select write access to this dataset only. Set all three restrictions below.
+2. Once the workflow is on `main`, open [Actions](https://github.com/Global-Nomad-Nexus/Web3AI4IO/actions/workflows/sync-huggingface.yml), choose **Run workflow** on `main` and leave **Write verified changes** unchecked. Inspect the proposed paths and confirm the dataset and all matching releases are intended for publication.
+3. To enable automatic writes, set the [repository variable](https://github.com/Global-Nomad-Nexus/Web3AI4IO/settings/variables/actions) `HF_SYNC_ENABLED` to `true`. Run the workflow with the box checked for the initial sync. Remove the variable to stop future automatic writes.
+
+| Trusted publisher field | Required value |
+| --- | --- |
+| Repository | `Global-Nomad-Nexus/Web3AI4IO` |
+| Branch | `main` |
+| Workflow | `sync-huggingface.yml` |
+
+GitHub exchanges an OpenID Connect identity for a short-lived Hub token. No personal access token is stored. Protect changes to the workflow and publication scripts on the main branch. Confirm that the first manual run reaches the Hub check and that the queued jobs run serially. [GitHub concurrency](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) uses `queue: max` to keep pending builds. The dry run reads the Hub and checks new files on the runner without committing.
+
+## Choose one source for each batch
+
+**GitHub Releases.** Publish a non-prerelease with a tag such as `dataset-2026-12-18` or `dataset-2026-12-18-b`. Only attach CSV and Parquet files you intend to share. Each matching file is included automatically. Upload all parts before publishing. Keep filenames simple, such as `solana-launches-2026-12.csv`. Only names starting with a letter or digit and containing ASCII letters, digits, underscores, periods and hyphens are eligible. Use lowercase extensions. The workflow checks the byte count and SHA-256 supplied by GitHub.
+
+**GitHub Actions.** A producer named `Build dataset` in `.github/workflows/build-dataset.yml` can pass its files directly to the sync job. Run it on `main` via a push, schedule or manual dispatch. After the producer validates the data, add this final step. The folder should contain only approved CSV or Parquet files in a single level.
+
+```yaml
+- name: Hand off validated data
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+  with:
+    name: hf-dataset
+    path: ${{ runner.temp }}/approved-data/
+    if-no-files-found: error
+    retention-days: 2
+```
+
+The sync job checks the successful upstream run and consumes its artifact as data. It never runs code from the artifact. The producer must supply the observations and validate their scientific meaning. The current repository contains no scheduled collection job. Pick one route for a batch so that it is not published twice under different identifiers.
+
+## What changes on the Hub?
+
+| GitHub source | Hugging Face destination |
+| --- | --- |
+| Dataset card on `main` | `README.md`, with an additional data section once batches exist |
+| Published data release | `updates/<release-tag>/` |
+| Successful build artifact | `updates/run-<run-id>/` |
+| File inventory with sizes and SHA-256 digests | `updates/index.json` |
+
+The [v1 manifest](../dataset/huggingface/release_manifest.json) is the baseline for the study. The sync checks its exact bytes, all listed file sizes and available LFS digests before writing. It leaves v1 files and other Hub paths untouched. The original sample counts stay labelled v1. New batches may overlap, so check observation dates and token identifiers before combining data.
+
+Every push to `main` reconciles the card and published data releases. Release notifications dispatch the workflow on `main`. If another workflow creates a release with `GITHUB_TOKEN`, [GitHub can suppress the release event](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow). Use the artifact route or explicitly dispatch the sync on `main` after release creation.
+
+## Verify or recover
+
+Each run stages only new batches and commits the data, index and card together against the previously read Hub revision. It checks the resulting revision and prints its identifier. Record that identifier with any analysis. Repeating the same batch creates no new commit.
+
+If a batch changes under an existing identifier, restore the original release assets and publish the correction with a fresh tag. If a build handoff fails, rerun the failed sync before its artifact expires. A baseline mismatch or concurrent Hub edit stops publication. Compare the two revisions before retrying. Never regenerate the study manifest just to bypass a mismatch.
+
+For local tests without credentials, run
+
+```sh
+python3 -m unittest discover -s dataset/tests -p 'test_sync_huggingface.py'
+```

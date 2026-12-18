@@ -1,85 +1,32 @@
-<div align="center">
-
 # Web3AI4IO
 
-### Trustworthy AI and Causal Inference for Token Launch Platforms
+**What happens after a token launches, and how much can AI infer from the evidence?**
 
-<p>
-  <a href="docs/publications/README.md"><img alt="Publication status and official conference information" src="https://img.shields.io/badge/Paper-Publication_Status-8B1E3F?style=for-the-badge"></a>
-  <a href="docs/publications/README.md"><img alt="Publication archive" src="https://img.shields.io/badge/Publication_Archive-Details-4B5563?style=for-the-badge"></a>
-  <a href="https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad"><img alt="Hugging Face dataset" src="https://img.shields.io/badge/Dataset-Hugging_Face-FFD21E?style=for-the-badge"></a>
-</p>
+People use launch platforms to create digital tokens. Each platform sets its own rules for when trading can begin. We study four platforms and test whether AI models can distinguish a change in trading activity from evidence about its cause.
 
-<p>
-  <a href="#research-overview">Overview</a> ·
-  <a href="#research-output">Paper</a> ·
-  <a href="#reproducibility">Reproducibility</a> ·
-  <a href="#repository-structure">Repository</a>
-</p>
+[Data guide](docs/data.md) · [Hugging Face](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad) · [Reproduce the results](docs/reproduce.md) · [Cite the study](docs/publications/README.md)
 
-</div>
+## Start with a question
 
----
+| Question | Where to start |
+| --- | --- |
+| How many tokens reached the next stage of trading? | [Compare the four platforms](dataset/huggingface/README.md) |
+| Which rule changes can we study? | [Check the evidence for each event](docs/data.md#can-i-use-these-records-to-estimate-effects) |
+| When do AI models overstate the evidence? | [Read the PumpSwap results](docs/findings.md) and [inspect the scores](reproduction/archived/application/agentic_v2/call_scores.csv) |
 
-## Official publication links
+For example, **1,651 of 832,941** tokens in the Solana sample graduated from Pump.fun to a trading pool. On Base, Clanker creates a pool at launch. Comparing the two platforms by graduation rate would count different events as the same outcome.
 
-- [NeurIPS 2026 venue information](https://neurips.cc/Conferences/2026/CallForPapers)
+## Reproduce the results
 
-A public paper record has not yet been verified. The conference page provides venue information only.
-- [Citation and publication details](docs/publications/README.md) · [BibTeX](CITATION.bib)
+From the repository root, with [uv](https://docs.astral.sh/uv/) and Make installed, run
 
-## Research overview
-
-Web3AI4IO is a provenance-aware research artifact for studying token launch platforms across heterogeneous blockchain ecosystems. It combines four-chain dataset construction, entity and event identification checks, empirical applications, calibrated experiments, and manuscript-artifact verification under a shared evidence contract.
-
-The repository preserves chain-specific evidence boundaries instead of treating Solana, Base, BNB Chain, and TRON data as directly interchangeable. Bulk tables are hosted separately on Hugging Face to keep the Git repository focused on schemas, code, compact summaries, and reproducibility materials.
-
-## Research output
-
-| Output | Description | Access |
-|---|---|:---:|
-| Manuscript | *Trustworthy AI and Causal Inference for Token Launch Platforms: Evidence, Stakeholders, and Market Design* | [Publication status](docs/publications/README.md) |
-| Publication archive | Official paper links and citation | [Open](docs/publications/README.md) |
-| Public dataset | `kl41r3/web3ai4io-multichain-launchpad` | [Hugging Face](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad) |
-
-## Reproducibility
-
-```text
+```sh
 uv sync --frozen
 make reproduce
 ```
 
-This regenerates empirical tables and figures from archived summaries, writes the artifact manifest and checksums, and checks manuscript numbers. It does not re-query chain data or call a model API.
+The workflow checks the archived evidence, rebuilds **two tables and nine charts** in `reproduction/build/`, and compares the tables with the saved versions. Once dependencies are installed, it works offline without the full dataset, manuscript or API keys.
 
-| Command | Output |
-|---|---|
-| `make reproduce` | Archived summaries, tables, figures, checksums, and tests |
-| `make figures` | Empirical charts in `../paper/figs` |
-| `make tables` | `tab_data_scope.tex` and `tab_claim_evidence.tex` |
-| `make paper` | Compile the adjacent manuscript |
-| `make verify` | Check files, checksums, sample counts, and identity controls |
-| `make all` | Reproduce the artifact, then compile the manuscript |
+[Check the data files](docs/reproduce.md#verify-a-dataset-download) · [Trace a result to its source](reproduction/artifact_manifest.csv) · [Browse the code](docs/reproduce.md#repository-guide)
 
-See [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md) and [`DATA_CARD.md`](DATA_CARD.md) for the full protocol.
-
-## Repository structure
-
-```text
-dataset/           builders, schemas, event layer, release manifests
-identification/    event registry, design checks, S1–S5 experiments
-application/       PumpSwap applications, prompts, and plots
-reproduction/      paper tables, figures, manifest, and tests
-data/              local source pointers; generated tables are gitignored
-docs/publications/ official links, citation, and publication status
-```
-
-With local source bundles present, rebuild the canonical dataset with:
-
-```text
-dataset/.venv/bin/python dataset/scripts/build_solana_core.py
-dataset/.venv/bin/python dataset/scripts/build_crosschain_core.py
-dataset/.venv/bin/python dataset/scripts/build_events.py
-PYTHONPATH=dataset/src dataset/.venv/bin/python -m pytest dataset/tests
-```
-
-Canonical Parquet output is written under `data/canonical/`. See [`dataset/README.md`](dataset/README.md) for the schema and build details.
+Code is available under the [MIT license](LICENSE). The v1 dataset uses [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).

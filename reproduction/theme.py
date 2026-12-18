@@ -78,6 +78,7 @@ def apply_style() -> None:
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
             "svg.fonttype": "none",
+            "svg.hashsalt": "web3ai4io",
             "savefig.bbox": "tight",
             "savefig.pad_inches": 0.04,
         }
