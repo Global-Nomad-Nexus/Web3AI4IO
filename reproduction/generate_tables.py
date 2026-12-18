@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import sys
@@ -174,14 +175,19 @@ def generate_claim_evidence() -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--refresh-reference", action="store_true")
+    args = parser.parse_args()
     tables = {
         "tab_data_scope.tex": generate_data_scope(),
         "tab_claim_evidence.tex": generate_claim_evidence(),
     }
-    GENERATED.mkdir(parents=True, exist_ok=True)
+    if args.refresh_reference:
+        GENERATED.mkdir(parents=True, exist_ok=True)
     (PAPER / "tabs").mkdir(parents=True, exist_ok=True)
     for name, text in tables.items():
-        write(GENERATED / name, text)
+        if args.refresh_reference:
+            write(GENERATED / name, text)
         write(PAPER / "tabs" / name, text)
         print(f"wrote {name}")
 

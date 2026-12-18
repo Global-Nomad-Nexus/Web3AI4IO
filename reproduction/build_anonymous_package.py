@@ -20,10 +20,11 @@ ZIP_PATH = DIST / "web3ai4io-anonymous-review.zip"
 
 ROOT_FILES = [
     ".gitignore",
-    "DATA_CARD.md",
+    "docs/data.md",
+    "docs/findings.md",
     "Makefile",
     "README.md",
-    "REPRODUCIBILITY.md",
+    "docs/reproduce.md",
     "pyproject.toml",
     "uv.lock",
 ]
@@ -53,6 +54,8 @@ TEXT_SUFFIXES = {
 }
 
 REPLACEMENTS = [
+    ("https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad", "https://anonymous.invalid/dataset"),
+    ("kl41r3", "anonymous"),
     ("https://github.com/Global-Nomad-Nexus/Web3AI4IO", "https://anonymous.invalid/Web3AI4IO"),
     ("fig_shilin_application_appendix", "fig_application_appendix"),
     ("web3io_claire", "web3io_identification"),
@@ -133,6 +136,7 @@ def copy_path(src: Path, dest: Path) -> None:
             ignore=shutil.ignore_patterns(
                 ".DS_Store",
                 ".mplconfig",
+                "build",
                 "__pycache__",
                 "*.pyc",
                 "ANONYMITY.md",
@@ -181,7 +185,7 @@ def should_copy_tracked(path: Path) -> bool:
     rel = path.relative_to(REPO)
     if any(part in SKIP_TRACKED_PARTS for part in rel.parts):
         return False
-    if path.name in {"CITATION.cff", ".DS_Store"}:
+    if path.name in {"CITATION.cff", ".DS_Store", "sync_huggingface.py", "test_sync_huggingface.py"}:
         return False
     return True
 
@@ -194,6 +198,8 @@ def transform_text(path: Path) -> None:
     text = path.read_text(encoding="utf-8", errors="strict")
     text = re.sub(r"/Users/[^/\s\"']+", "<local-home>", text)
     text = re.sub(r"/home/[^/\s\"']+", "<local-home>", text)
+    if path.relative_to(OUTPUT).as_posix() == "dataset/README.md":
+        text = text.partition("\n## Publish updates")[0]
     for old, new in REPLACEMENTS:
         text = text.replace(old, new)
     path.write_text(text, encoding="utf-8")

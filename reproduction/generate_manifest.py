@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paths import ARCHIVED, GENERATED, MANIFEST, PAPER, REPRO, REPO
+from paths import ARCHIVED, GENERATED, MANIFEST, REPRO, REPO
 
 ROWS = [
     {
@@ -313,9 +313,15 @@ def main() -> None:
     for path in sorted(ARCHIVED.rglob("*")):
         if path.is_file() and path.name != "index.json":
             checksums.append(f"{sha256(path)}  {path.relative_to(REPRO)}")
-    for path in [GENERATED / "tab_data_scope.tex", GENERATED / "tab_claim_evidence.tex"]:
-        if path.exists():
-            checksums.append(f"{sha256(path)}  {path.relative_to(REPRO)}")
+    for path in [
+        GENERATED / "tab_data_scope.tex",
+        GENERATED / "tab_claim_evidence.tex",
+        REPRO / "scope.json",
+        MANIFEST,
+        REPRO / "figures/teaser_figure_original.svg",
+        REPRO / "figures/teaser_figure_original.png",
+    ]:
+        checksums.append(f"{sha256(path)}  {path.relative_to(REPRO)}")
     (REPRO / "checksums.sha256").write_text("\n".join(checksums) + "\n", encoding="utf-8")
     print(f"wrote {MANIFEST.relative_to(REPO)} with {len(ROWS)} rows")
     print(f"wrote checksums for {len(checksums)} files")

@@ -1,0 +1,126 @@
+"""Offline tests for publication. No Hub credentials or bulk data required."""
+
+import hashlib
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import sync_huggingface as sync
+
+
+def remote(data, lfs=False):
+    return SimpleNamespace(size=len(data), blob_id=sync.git_hash(data),
+                           lfs=SimpleNamespace(sha256=hashlib.sha256(data).hexdigest()) if lfs else None)
+
+
+class SyncTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.build = self.root / "build"
+        self.build.mkdir()
+        (self.build / "launches.csv").write_bytes(b"count\n1\n")
+        self.batch = ("run-123", sync.artifact_files(self.build))
+        manifest = (sync.SOURCE / "release_manifest.json").read_bytes()
+        self.files = {"release_manifest.json": remote(manifest), "README.md": remote(sync.card({}))}
+        for row in json.loads(manifest)["files"]:
+            self.files[row["dataset_path"]] = SimpleNamespace(
+                size=row["bytes"], lfs=SimpleNamespace(sha256=row["sha256"]))
+        self.api = Mock()
+        self.api.dataset_info.side_effect = self.info
+        self.api.create_commit.side_effect = self.commit
+        self.api.hf_hub_download.return_value = str(self.root / "index.json")
+
+    def info(self, *args, **kwargs):
+        return SimpleNamespace(sha="base", siblings=[
+            SimpleNamespace(rfilename=name, **vars(item)) for name, item in self.files.items()
+        ])
+
+    def commit(self, **kwargs):
+        self.assertEqual(kwargs["parent_commit"], "base")
+        self.assertEqual(kwargs["repo_type"], "dataset")
+        for operation in kwargs["operations"]:
+            name, data = operation.path_in_repo, operation.path_or_fileobj
+            self.assertTrue(name.startswith("updates/") or name == "README.md")
+            if isinstance(data, Path):
+                data = data.read_bytes()
+            if name == sync.INDEX:
+                (self.root / "index.json").write_bytes(data)
+            self.files[name] = remote(data, lfs=name.endswith(".parquet"))
+        return SimpleNamespace(oid="result")
+
+    def run_sync(self, batches, publish=True):
+        with patch.object(sync.subprocess, "check_output", return_value="a" * 40):
+            sync.sync(self.api, SimpleNamespace, batches, publish)
+
+    def test_dry_run_and_idempotent_publish(self):
+        self.run_sync([self.batch], publish=False)
+        self.api.create_commit.assert_not_called()
+        self.run_sync([self.batch])
+        self.run_sync([self.batch])
+        self.run_sync([])
+        self.assertEqual(self.api.create_commit.call_count, 1)
+        self.assertIn("updates/run-123/launches.csv", self.files)
+
+    def test_only_card_changes(self):
+        self.files["README.md"] = remote(b"older card")
+        self.run_sync([])
+        ops = self.api.create_commit.call_args.kwargs["operations"]
+        self.assertEqual([op.path_in_repo for op in ops], ["README.md"])
+
+    def test_changed_batch_and_remote_drift_fail_closed(self):
+        self.run_sync([self.batch])
+        (self.build / "launches.csv").write_bytes(b"count\n2\n")
+        with self.assertRaisesRegex(ValueError, "immutable"):
+            self.run_sync([("run-123", sync.artifact_files(self.build))])
+        self.files["updates/run-123/launches.csv"] = remote(b"count\n3\n")
+        with self.assertRaisesRegex(ValueError, "content changed"):
+            self.run_sync([])
+        self.assertEqual(self.api.create_commit.call_count, 1)
+
+    def test_incomplete_v1_blocks_publication(self):
+        self.files.pop("metadata/events.csv")
+        with self.assertRaisesRegex(ValueError, "v1 file"):
+            self.run_sync([self.batch])
+        self.api.create_commit.assert_not_called()
+
+    def test_releases_are_filtered_and_not_downloaded_twice(self):
+        tag = "dataset-2026-12-18"
+        body = b"example"
+        asset = dict(id=1, name="part.parquet", state="uploaded", size=len(body),
+                     digest="sha256:" + hashlib.sha256(body).hexdigest())
+        release = dict(tag_name=tag, draft=False, prerelease=False, id=123)
+        with patch.object(sync, "github_pages", side_effect=[
+            [release, dict(release, draft=True), dict(release, tag_name="v1.0")],
+            [asset, dict(asset, name="secret.txt")],
+        ]):
+            batches = list(sync.releases())
+        self.assertEqual(list(batches[0][1]), ["part.parquet"])
+        self.assertEqual(len(batches), 1)
+        with patch.object(sync, "download", side_effect=lambda _, path: path.write_bytes(body)) as get:
+            self.run_sync(batches)
+            self.run_sync(batches)
+            get.assert_called_once()
+        self.assertEqual(self.api.create_commit.call_count, 1)
+
+    def test_bad_release_digest_cannot_publish_partial_batch(self):
+        with patch.object(sync, "download", side_effect=lambda _, path: path.write_bytes(b"bad")):
+            with self.assertRaisesRegex(ValueError, "integrity"):
+                self.run_sync([self.batch, ("dataset-2026-12-18", {"x.csv": (3, "0" * 64, 1)})])
+        self.api.create_commit.assert_not_called()
+
+    def test_artifact_rejects_links_and_extra_files(self):
+        link = self.build / "leak.csv"
+        link.symlink_to(self.root / "index.json")
+        with self.assertRaises(ValueError):
+            sync.artifact_files(self.build)
+        link.unlink()
+        (self.build / "runner.py").touch()
+        with self.assertRaises(ValueError):
+            sync.artifact_files(self.build)

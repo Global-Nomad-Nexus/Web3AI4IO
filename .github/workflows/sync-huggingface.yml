@@ -1,0 +1,90 @@
+name: Sync Hugging Face dataset
+
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_run:
+    workflows: ["Build dataset"]
+    branches: [main]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Write verified changes to Hugging Face
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  notify:
+    if: >-
+      github.event_name == 'release' && startsWith(github.event.release.tag_name, 'dataset-') &&
+      !github.event.release.prerelease && vars.HF_SYNC_ENABLED == 'true' && github.repository == 'Global-Nomad-Nexus/Web3AI4IO'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Request a sync using the workflow on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run sync-huggingface.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish=true
+
+  sync:
+    if: >-
+      github.repository == 'Global-Nomad-Nexus/Web3AI4IO' && github.ref == 'refs/heads/main' &&
+      github.event_name != 'release' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.path == '.github/workflows/build-dataset.yml' &&
+        contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event))) &&
+      (vars.HF_SYNC_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.publish))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    concurrency:
+      group: web3ai4io-hf-dataset
+      queue: max
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+          lfs: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Check archived results and sync rules
+        run: |
+          python reproduction/verify.py
+          python -m unittest discover -s dataset/tests -p 'test_sync_huggingface.py'
+      - name: Install Hub client
+        run: python -m pip install --no-cache-dir huggingface-hub==1.27.0
+      - name: Fetch the dataset produced on main
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: hf-dataset
+          digest-mismatch: error
+          path: ${{ runner.temp }}/hf-dataset
+          github-token: ${{ github.token }}
+          run-id: ${{ github.event.workflow_run.id }}
+      - name: Check releases and update the existing dataset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HF_OIDC_RESOURCE: datasets/kl41r3/web3ai4io-multichain-launchpad
+          HF_HOME: ${{ runner.temp }}/hf
+          BUILD_ID: ${{ github.event.workflow_run.id }}
+          PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        run: |
+          args=()
+          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
+          if [[ -n "$BUILD_ID" ]]; then args+=(--artifact "$RUNNER_TEMP/hf-dataset" --run-id "$BUILD_ID"); fi
+          python dataset/scripts/sync_huggingface.py "${args[@]}"
