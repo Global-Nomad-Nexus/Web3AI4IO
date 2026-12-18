@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from integrity import reference_files, sha256
 from paths import ARCHIVED, CHECKSUMS, GENERATED, MANIFEST, PAPER, REPRO
 
 EXPECTED = {
@@ -32,14 +33,6 @@ def fail(message: str, errors: list[str]) -> None:
 
 def load_json(rel: str) -> dict:
     return json.loads((ARCHIVED / rel).read_text(encoding="utf-8"))
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(65536), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def check_release_counts(errors: list[str]) -> None:
@@ -137,24 +130,25 @@ def check_checksums(errors: list[str]) -> None:
     if not CHECKSUMS.exists():
         fail("checksums.sha256 missing. Restore it from the release.", errors)
         return
-    required = {p for p in ARCHIVED.rglob("*") if p.is_file() and p.name != "index.json"}
-    required.update({MANIFEST, REPRO / "scope.json", GENERATED / "tab_data_scope.tex",
-                     GENERATED / "tab_claim_evidence.tex", REPRO / "figures/teaser_figure_original.svg",
-                     REPRO / "figures/teaser_figure_original.png"})
-    for line in CHECKSUMS.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        digest, rel = line.split("  ", 1)
-        path = REPRO / rel
-        required.discard(path)
-        if not path.is_file():
-            fail(f"checksum target missing: {rel}", errors)
-            continue
-        actual = sha256(path)
-        if actual != digest:
-            fail(f"checksum mismatch: {rel}", errors)
-    for path in sorted(required):
-        fail(f"missing checksum: {path.relative_to(REPRO)}", errors)
+    required = reference_files()
+    seen = set()
+    for number, line in enumerate(CHECKSUMS.read_text(encoding="utf-8").splitlines(), 1):
+        digest, _, rel = line.partition("  ")
+        if not rel or not re.fullmatch("[0-9a-f]{64}", digest):
+            fail(f"malformed checksum on line {number}", errors)
+        elif rel in seen:
+            fail(f"duplicate checksum: {rel}", errors)
+        elif rel not in required:
+            fail(f"unexpected checksum target: {rel}", errors)
+        else:
+            seen.add(rel)
+            path = required[rel]
+            if not path.is_file():
+                fail(f"checksum target missing: {rel}", errors)
+            elif sha256(path) != digest:
+                fail(f"checksum mismatch: {rel}", errors)
+    for rel in sorted(required.keys() - seen):
+        fail(f"missing checksum: {rel}", errors)
 
 
 def check_prompt_hash_note(errors: list[str]) -> None:

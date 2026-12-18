@@ -67,3 +67,18 @@ def test_snapshot_verification(tmp_path):
     path.write_bytes(b"xyz")
     assert verify_download(tmp_path, manifest, [path.name]) == ["SHA-256 mismatch: example.csv"]
     assert verify_download(tmp_path, manifest, ["unknown"]) == ["Not in v1 manifest: unknown"]
+
+
+def test_checksum_list_matches_frozen_files():
+    expected = "".join(f"{verify.sha256(p)}  {name}\n" for name, p in verify.reference_files().items())
+    assert verify.CHECKSUMS.read_text() == expected
+
+
+def test_invalid_checksum_entries_are_rejected(tmp_path, monkeypatch):
+    checksum = tmp_path / "checksums.sha256"
+    original = verify.CHECKSUMS.read_text()
+    checksum.write_text(original + original.splitlines()[0] + "\nbad\n" + "0" * 64 + "  ../other\n")
+    monkeypatch.setattr(verify, "CHECKSUMS", checksum)
+    errors = []
+    verify.check_checksums(errors)
+    assert [error.split()[0] for error in errors] == ["duplicate", "malformed", "unexpected"]
