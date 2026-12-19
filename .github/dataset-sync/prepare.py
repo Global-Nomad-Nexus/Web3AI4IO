@@ -104,6 +104,24 @@ class Release:
                         continue  # The directory rename also changed embedded source paths.
                     self.include(name, local, "GitHub " + relative)
                     break
+        # A public GitHub release can carry files too large to track in Git.
+        tag = "dataset-v1"
+        root = "Global-Nomad-Nexus/Web3AI4IO"
+        release = scratch / "assets.json"
+        if download(f"https://api.github.com/repos/{root}/releases/tags/{tag}", release, 2000000, optional=True):
+            catalog = json.loads(release.read_text())
+            if not catalog["draft"] and not catalog["prerelease"] and catalog["tag_name"] == tag:
+                assets = {a["name"]: a for a in catalog["assets"] if a["state"] == "uploaded"}
+                for name, item in self.records.items():
+                    asset_name = name.replace("/", "__")
+                    if name in self.origins or asset_name not in assets:
+                        continue
+                    asset = assets[asset_name]
+                    if asset["size"] != item["bytes"] or asset.get("digest") not in (None, "sha256:" + item["sha256"]):
+                        raise ValueError(f"Unexpected GitHub asset metadata for {asset_name}")
+                    url = f"https://github.com/{root}/releases/download/{tag}/{asset_name}"
+                    download(url, scratch / name, item["bytes"])
+                    self.include(name, scratch / name, "GitHub Release dataset-v1")
         # If the author's original revision becomes public again, prefer its exact files.
         # No publisher token or personal credentials are sent to the upstream.
         probe = scratch / "upstream.json"
@@ -172,6 +190,16 @@ class Release:
             if SOL + path.name not in self.origins:
                 self.include(SOL + path.name, path, "Solana builder, checked against v1", required=False)
 
+        # These three tables are explicitly recorded as empty in the original releases.
+        from web3ai4io_dataset import build_crosschain as cross
+        for chain in ("base", "bnb", "tron"):
+            name = f"canonical/v1/{chain}/token_state_snapshots/part-00000.parquet"
+            table = json.loads((self.output / f"metadata/{chain}_core.json").read_text())["tables"]["token_state_snapshots"]
+            if name not in self.origins and table["rows"] == 0 and table["sha256"] == self.records[name]["sha256"]:
+                candidate = scratch / "snapshots" / name
+                cross.write_table(candidate, [], cross.SCHEMAS["token_state_snapshots"])
+                self.include(name, candidate, "Recorded empty table, checked against v1")
+
         events = ev.load_rows(self.output / "metadata/event_registry.json", "events")
         evidence = ev.load_rows(self.output / "metadata/event_evidence.json", "evidence")
         # Replay the archived evidence references only. A digest is not a new activation check.
@@ -208,7 +236,8 @@ class Release:
                 writer.writerow([name, status, item["bytes"], item["sha256"], self.origins.get(name, "")])
         header = ["---", "pretty_name: Web3AI4IO multichain launchpad archive", "license: cc-by-4.0",
                   "tags: [web3, solana, base, bnb-chain, tron, launchpads]", "configs:"]
-        paths = ["metadata/events.csv"] + sorted(k for k in self.origins if k.endswith(".parquet"))
+        paths = ["metadata/events.csv"] + sorted(k for k in self.origins if k.endswith(".parquet")
+                                                     and "token_state_snapshots" not in k)
         for path in paths:
             config = path.removeprefix("canonical/v1/").split(".")[0].removesuffix("/part-00000").replace("/", "_")
             header.append(f"- config_name: {config}")

@@ -18,7 +18,7 @@ Select a table using the dataset configuration. The default [events CSV](metadat
 | BNB Chain / Four.meme | 1,593,679 launches through the recorded snapshot block. |
 | TRON / SunPump | 104,548 launches through the original collection cutoff. |
 
-These are historical reference counts. Consult the [file list](availability.csv) before assuming a chain's bulk records are present. Windows, contract scopes and observation units differ. Keep the chain identifier when linking records.
+The original Base, BNB Chain and TRON `token_state_snapshots` files have **zero rows** by design. They preserve the original schema and are excluded from the preview configurations. These are historical reference counts. Consult the [file list](availability.csv) before assuming a chain's bulk records are present. Windows, contract scopes and observation units differ. Keep the chain identifier when linking records.
 
 ## Solana review and limitations
 
@@ -28,5 +28,5 @@ Pool windows measure transaction proxies. Pagination limits make the decoded vol
 
 ## Provenance and maintenance
 
-The original manifest controls which files can be restored. The publisher reads the GitHub checkout, then checks archived source revisions, the original public dataset when available, and the cited Zenodo archive. An exact digest match is required for reconstructed Parquet and CSV files.
+The original manifest controls which files can be restored. The publisher reads the GitHub checkout, then checks the GitHub Release named `dataset-v1`, archived source revisions, the original public dataset when available, and the cited Zenodo archive. An exact digest match is required for reconstructed Parquet and CSV files.
 The original v1 dataset card specifies CC BY 4.0. Retain attribution and any upstream terms. The [project documentation](https://github.com/Global-Nomad-Nexus/Web3AI4IO/tree/main/dataset) explains coverage and exclusions. The snapshot excludes token metadata tables, private working files and social message archives.
