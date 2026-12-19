@@ -2,7 +2,11 @@
 
 **Trustworthy AI and Causal Inference for Token Launch Platforms: Evidence, Stakeholders, and Market Design**
 
-The citation below refers to the manuscript. The project record dated 16 October 2026 lists no verified public paper identifier.
+A matching public OpenReview, arXiv, or proceedings record has not yet been verified. The conference link below provides venue information only; it is not a paper record or evidence of acceptance.
+
+- Official conference information: [NeurIPS 2026 venue information](https://neurips.cc/Conferences/2026/CallForPapers)
+
+The repository does not distribute manuscript or manuscript-supplement PDFs. Use the official paper links above when available.
 
 ## Citation
 
@@ -15,5 +19,5 @@ The citation below refers to the manuscript. The project record dated 16 October
 }
 ```
 
-Machine-readable citation: [`CITATION.bib`](CITATION.bib).
+Machine-readable citation: [`CITATION.bib`](../../CITATION.bib).
 

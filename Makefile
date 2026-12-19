@@ -1,64 +1,46 @@
 PYTHON ?= $(firstword $(wildcard .venv/bin/python) python3)
 REPO := $(abspath .)
-PAPER ?= $(if $(WEB3AI4IO_PAPER_DIR),$(WEB3AI4IO_PAPER_DIR),$(if $(wildcard paper/neurips_2026.tex),paper,../paper))
+PAPER := $(if $(wildcard paper/neurips_2026.tex),$(abspath paper),$(abspath ../paper))
 export PYTHONPATH := $(REPO)/reproduction:$(PYTHONPATH)
 export MPLCONFIGDIR := $(REPO)/reproduction/.mplconfig
-.DEFAULT_GOAL := reproduce
-export SOURCE_DATE_EPOCH ?= 0
+WEB3AI4IO_PAPER_DIR ?= $(PAPER)
+export WEB3AI4IO_PAPER_DIR
 
-.PHONY: verify-paper teaser archive tables figures manifest verify check-release identity tests reproduce paper all \
+.PHONY: archive tables figures manifest verify identity tests reproduce paper all \
 	agentic-v2-dry-run agentic-v2-smoke agentic-v2-run agentic-v2-score agentic-v2-verify \
 	agentic-v2-all agentic-v2-configure agentic-v2-clear-credentials \
 	telegram-audit-dry-run telegram-audit-run telegram-audit-score telegram-audit-verify \
 	agentic-v2-matched
 
-verify: identity tests check-release
+archive:
+	$(PYTHON) reproduction/archive_summaries.py
 
-check-release:
-	$(PYTHON) reproduction/verify.py
-ifeq ($(wildcard PACKAGE_MANIFEST.sha256),)
-	$(PYTHON) -m unittest discover -s dataset/tests -p 'test_sync_huggingface.py'
-endif
+tables: archive
+	$(PYTHON) reproduction/generate_tables.py
 
-tests:
-	$(PYTHON) -m pytest -q reproduction/tests
+figures: archive
+	$(PYTHON) reproduction/generate_figures.py
+
+manifest: archive tables
+	$(PYTHON) reproduction/generate_manifest.py
 
 identity:
 	$(PYTHON) reproduction/identity_audit.py
 
-tables:
-	$(PYTHON) reproduction/generate_tables.py
+tests: archive
+	$(PYTHON) -m pytest -q reproduction/tests
 
-figures:
-	$(PYTHON) reproduction/generate_figures.py
+verify: archive tables manifest
+	$(PYTHON) reproduction/verify.py
+	$(PYTHON) reproduction/identity_audit.py
+	$(PYTHON) -m pytest -q reproduction/tests
 
-reproduce: verify
-	$(MAKE) tables figures
-	$(PYTHON) reproduction/verify.py --built
-
-teaser:
-	$(PYTHON) reproduction/build_teaser.py
-
-verify-paper:
-	WEB3AI4IO_PAPER_DIR="$(PAPER)" $(PYTHON) reproduction/verify.py --paper
+reproduce: archive tables figures manifest verify
 
 paper:
-	cd "$(PAPER)" && latexmk -pdf -interaction=nonstopmode neurips_2026.tex
+	cd $(PAPER) && latexmk -pdf -interaction=nonstopmode neurips_2026.tex
 
-all:
-	@test -f "$(PAPER)/neurips_2026.tex" || { echo 'Set PAPER to the manuscript folder.'; exit 1; }
-	WEB3AI4IO_PAPER_DIR="$(PAPER)" $(MAKE) reproduce
-	WEB3AI4IO_PAPER_DIR="$(PAPER)" $(MAKE) teaser
-	$(MAKE) verify-paper
-	$(MAKE) paper
-
-# Maintainer targets update the reference files.
-archive:
-	$(PYTHON) reproduction/archive_summaries.py
-
-manifest:
-	$(PYTHON) reproduction/generate_tables.py --refresh-reference
-	$(PYTHON) reproduction/generate_manifest.py
+all: reproduce paper
 
 agentic-v2-dry-run:
 	PYTHONPATH=$(REPO)/application/src $(PYTHON) application/scripts/run_agentic_v2.py \

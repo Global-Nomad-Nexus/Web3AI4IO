@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shutil
 import sys
 from pathlib import Path
 
@@ -19,7 +18,7 @@ from matplotlib.colors import TwoSlopeNorm
 from matplotlib.patches import Circle, FancyBboxPatch, Rectangle
 
 from paths import ARCHIVED, PAPER, REPRO
-from build_teaser import ORIGINAL_SVG
+from build_teaser import build_teaser
 from theme import (
     AMBER,
     BLUE,
@@ -877,9 +876,7 @@ def make_agentic_v2() -> None:
 
 def main() -> None:
     apply_style()
-    OUT.mkdir(parents=True, exist_ok=True)
-    for suffix in [".svg", ".png"]:
-        shutil.copyfile(ORIGINAL_SVG.with_suffix(suffix), OUT / ("teaser_figure" + suffix))
+    build_teaser()
     make_coverage_map()
     make_stress_atlas()
     make_event_study()

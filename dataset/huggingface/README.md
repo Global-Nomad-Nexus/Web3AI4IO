@@ -1,6 +1,9 @@
 ---
-pretty_name: Web3AI4IO · Token launches on four blockchains
+pretty_name: Web3AI4IO Multi Chain Launchpad Dataset
 license: cc-by-4.0
+task_categories:
+  - tabular-classification
+  - time-series-forecasting
 language:
   - en
 tags:
@@ -13,46 +16,73 @@ tags:
   - launchpads
 ---
 
-# Token launches on four blockchains
+# Web3AI4IO Multi Chain Launchpad Dataset
 
-Web3AI4IO follows tokens from creation to the start of trading. The table shows what each platform records and which milestone we can observe.
+## Dataset summary
 
-| Platform · chain | Observation window (UTC) | Records in v1 | Trading milestone |
-| --- | --- | ---: | --- |
-| Pump.fun · Solana | 8 May – 10 Jun 2026 | 832,941 outcomes | 1,651 graduations |
-| Clanker · Base | 18 Aug – 1 Oct 2025 | 62,618 launches | 62,618 pools at launch |
-| Four.meme · BNB Chain | 3 Jul 2024 – 12 Aug 2026 | 1,593,679 launches | 15,403 pools observed |
-| SunPump · TRON | 9 Aug 2024 – 11 Aug 2026 | 104,548 launches | 1,831 pools observed |
+This dataset provides an extensible, provenance aware launchpad data foundation across Solana Pump.fun and PumpSwap, Base Clanker, BNB Chain Four.meme, and TRON SunPump.
 
-**How to read the counts.** A pool lets people trade a token. On Pump.fun, tokens must reach a threshold to graduate to a pool. The remaining 831,290 tokens in this sample timed out. Clanker starts with a pool. On BNB Chain and TRON, tokens without a recorded pool may still reach one after the snapshot. A single success rate across all four would be misleading.
+The release separates chain source data, versioned canonical tables, schemas, release manifests, and explicit coverage ledgers. It is designed as reusable research infrastructure rather than as the input to one specific causal experiment.
 
-## Choose a file
+## Included scope
 
-The [v1 manifest](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad/blob/main/release_manifest.json) lists 84 files (3.19 GB). Start with the small CSV for a spreadsheet or use Parquet for analysis.
+1. Solana canonical token outcomes and lifecycle data reconstructed from the accepted RED PUMP source cohort.
+2. Base Clanker launch, protocol configuration, Uniswap v4 pool initialization, and initial liquidity data for the declared 2025 08 18 through 2025 10 01 UTC window.
+3. BNB Chain Four.meme TokenManager launch and lifecycle data through snapshot block 115,357,949 with 20 confirmations.
+4. TRON SunPump confirmed contract events scanned through TronGrid fingerprint exhaustion at 2026 08 11 23:39:08 UTC.
+5. Common schemas, coverage ledgers, release manifests, and SHA256 evidence.
 
-| What would you like to know? | Start here | What one row describes |
-| --- | --- | --- |
-| Which platform rules changed? | [events.csv](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad/resolve/main/metadata/events.csv) | One proposed event and its evidence status |
-| When did a token launch? | `launches` | One launch, with time and token ID |
-| What happened next? | `lifecycle_events` | One recorded event in a token’s life |
-| Which observations are missing? | `coverage_ledger` | Data availability for one covered token |
-| What can we see after graduation? | `pool_windows` · Solana only | Activity for one pool over a fixed period |
+## Excluded scope
 
-Find the tables in [canonical/v1](https://huggingface.co/datasets/kl41r3/web3ai4io-multichain-launchpad/tree/main/canonical/v1). Solana uses files such as `solana/launches.parquet`. Base, BNB Chain and TRON use folders such as `base/launches/part-00000.parquet`. Join token records by `chain_id` and `token_id`. A token can have many events.
+This release does not add offchain event packs, Discord or Telegram message data, TVL panels, RWA data, experiment specific panels, or causal estimation outputs.
 
-## Try a small example
+Official platform API metadata and canonical `token_metadata` tables are not included in this first onchain release. Their documented local use does not expand the Hugging Face publication scope.
 
-Open `metadata/events.csv` in a spreadsheet and filter on `eligibility_status`. Of four proposed events, the first observed adoption of Clanker v4.1 on Base is accepted for study. The PumpSwap migration is conditional. The BNB Chain and TRON candidates were rejected. Acceptance records the quality of the event evidence. It does not establish a causal effect.
+Decoded trading and holder data are not collected for Base, BNB Chain, or TRON. The delivered Solana decoded swap snapshot is preserved as page capped validation data and must not be treated as complete coverage.
 
-## Before you compare platforms
+## Canonical tables
 
-- **Time.** BNB Chain membership follows blocks 40,138,454 through 115,357,949. Exclude invalid launch timestamps, including epoch placeholders, from time trends.
-- **Trading.** The 173,102 decoded Solana swaps cover only 294 of 1,651 graduates. The provider capped the number of pages. Pool activity counts are proxies for transactions, and swap totals are lower bounds.
-- **Coverage.** Solana’s coverage ledger describes graduates. The other chains lack decoded trading and holder histories. An empty field can mean that a measure was unavailable or did not apply. Check the ledger before assigning zero.
-- **Scope.** The release excludes social messages, platform API enrichment tables (`token_metadata`) and model outputs. Please do not try to identify wallet owners.
+The project-level event layer adds `event_registry` and `event_evidence`, together with a flat `events.csv` export. These tables distinguish accepted, conditional, and rejected rule-event candidates. Canonical chain coverage does not by itself make a chain eligible for event-aligned inference.
 
-## Reuse and citation
+Crosschain releases use the following common tables where applicable:
 
-Record the dataset revision with your results. The [companion repository](https://github.com/Global-Nomad-Nexus/Web3AI4IO) contains the analysis code and reproduction instructions. Compare downloaded files with the byte counts and SHA-256 digests in the v1 manifest. Field definitions are under `metadata/` and source snapshots under `external/`.
+1. `tokens`
+2. `launches`
+3. `protocol_config`
+4. `pools`
+5. `liquidity_initializations`
+6. `lifecycle_events`
+7. `token_metadata`
+8. `token_state_snapshots`
+9. `coverage_ledger`
 
-Cite **Web3AI4IO, Token launches on four blockchains, v1** with the dataset URL and revision. Data are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The Solana release also preserves bounded pool transaction proxy windows and the delivered decoded swap validation snapshot.
+
+## Coverage semantics
+
+1. `observed` means directly observed inside the declared source boundary.
+2. `processed_zero_rows` means an applicable targeted query completed with no qualifying row.
+3. `not_collected` means the mechanism may apply but was not observed or acquired.
+4. `not_applicable` means the mechanism does not apply to the currently represented protocol state.
+5. `not_collected_by_policy` means acquisition was intentionally excluded.
+
+Users should consult `coverage_ledger` before analysis.
+
+## Release counts
+
+1. Solana contains 832,941 terminal token outcomes, including 1,651 graduated tokens.
+2. Base contains 62,618 Clanker launches and pools.
+3. BNB Chain contains 1,593,679 Four.meme launches and 15,403 observed pool and initial liquidity records.
+4. TRON contains 104,548 SunPump launches and 1,831 observed pool and initial liquidity records.
+
+These denominators represent different protocol entities and source boundaries and are not directly comparable experiment samples.
+
+## Reproducibility
+
+The companion Git repository contains builders, schemas, source registries, release manifests, acceptance records, and tests. Every published file is listed in the release manifest with its size and SHA256 digest.
+
+The final local validation suite passed 14 tests covering identity uniqueness, foreign keys, row counts, source roles, coverage states, and excluded table checks.
+
+## License and citation
+
+This dataset is released under the Creative Commons Attribution 4.0 International license (`CC BY 4.0`). Citation metadata will be added when the associated paper has a stable public identifier.

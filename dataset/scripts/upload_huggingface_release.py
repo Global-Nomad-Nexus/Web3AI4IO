@@ -8,8 +8,6 @@ import json
 import time
 from pathlib import Path
 
-from release_manifest import manifest_files
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -25,7 +23,6 @@ def main() -> None:
         raise SystemExit("Install the dataset upload extra or huggingface_hub before upload") from exc
     repo = args.repo.resolve()
     manifest = json.loads((repo / args.manifest).read_text())
-    entries = sorted(manifest_files(manifest).values(), key=lambda entry: entry["bytes"])
     api = HfApi()
     api.create_repo(repo_id=args.repo_id, repo_type="dataset", private=args.private, exist_ok=True)
     remote_paths = set(api.list_repo_files(repo_id=args.repo_id, repo_type="dataset"))
@@ -53,6 +50,7 @@ def main() -> None:
                 print(json.dumps({"status": "retry", "path": path_in_repo, "attempt": attempt, "wait_seconds": wait_seconds, "error": str(exc)}), flush=True)
                 time.sleep(wait_seconds)
 
+    entries = sorted(manifest["files"], key=lambda entry: entry["bytes"])
     for index, entry in enumerate(entries, start=1):
         print(json.dumps({"status": "starting", "index": index, "total": len(entries), "path": entry["dataset_path"], "bytes": entry["bytes"]}), flush=True)
         upload(repo / entry["source_path"], entry["dataset_path"], f"Upload {entry['dataset_path']}")

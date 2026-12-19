@@ -9,8 +9,6 @@ import json
 from pathlib import Path
 from typing import Iterable
 
-from release_manifest import manifest_files
-
 
 def sha256(path: Path) -> str:
     digest = hashlib.sha256()
@@ -125,6 +123,9 @@ def main() -> None:
     ):
         add_file(entries, repo, path, f"metadata/{path.name}", "schema_or_manifest")
 
+    duplicates = [entry["dataset_path"] for entry in entries]
+    if len(duplicates) != len(set(duplicates)):
+        raise RuntimeError("Duplicate dataset paths in release manifest")
     result = {
         "release": "v1",
         "dataset_scope": "unified four chain onchain and canonical dataset",
@@ -133,7 +134,6 @@ def main() -> None:
         "file_count": len(entries),
         "total_bytes": sum(entry["bytes"] for entry in entries),
     }
-    manifest_files(result)
     output = repo / args.output
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

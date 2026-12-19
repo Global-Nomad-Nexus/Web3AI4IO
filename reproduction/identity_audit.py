@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from paths import PAPER, REPRO
+from paths import ARCHIVED, GENERATED, PAPER, REPO
 
 FORBIDDEN = [
     re.compile(r"oushilin", re.I),
@@ -41,7 +41,7 @@ SKIP_SUFFIXES = {
     ".synctex.gz",
 }
 SKIP_NAMES = {"build_anonymous_package.py", "identity_audit.py"}
-REVIEW_ROOTS = [REPRO] if PAPER.is_relative_to(REPRO) else [REPRO, PAPER]
+REVIEW_ROOTS = [PAPER, ARCHIVED, GENERATED, REPO / "reproduction"]
 
 
 def iter_files(root: Path):
@@ -77,7 +77,7 @@ def main() -> int:
         for hit in hits:
             print(f"  - {hit}")
         return 1
-    print("IDENTITY AUDIT PASSED for reproduction files and selected output directory.")
+    print("IDENTITY AUDIT PASSED for paper/, reproduction/archived/, and generated tables.")
     return 0
 
 

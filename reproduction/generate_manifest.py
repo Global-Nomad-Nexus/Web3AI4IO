@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from integrity import reference_files, sha256
-from paths import CHECKSUMS, MANIFEST, REPO
+from paths import ARCHIVED, GENERATED, MANIFEST, PAPER, REPRO, REPO
 
 ROWS = [
     {
@@ -294,6 +294,14 @@ ROWS = [
 ]
 
 
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def main() -> None:
     fieldnames = ["paper_object", "object_type", "claim", "input", "script", "output"]
     MANIFEST.parent.mkdir(parents=True, exist_ok=True)
@@ -301,8 +309,14 @@ def main() -> None:
         writer = csv.DictWriter(handle, fieldnames=fieldnames, lineterminator="\n")
         writer.writeheader()
         writer.writerows(ROWS)
-    checksums = [f"{sha256(path)}  {name}" for name, path in reference_files().items()]
-    CHECKSUMS.write_text("\n".join(checksums) + "\n", encoding="utf-8")
+    checksums = []
+    for path in sorted(ARCHIVED.rglob("*")):
+        if path.is_file() and path.name != "index.json":
+            checksums.append(f"{sha256(path)}  {path.relative_to(REPRO)}")
+    for path in [GENERATED / "tab_data_scope.tex", GENERATED / "tab_claim_evidence.tex"]:
+        if path.exists():
+            checksums.append(f"{sha256(path)}  {path.relative_to(REPRO)}")
+    (REPRO / "checksums.sha256").write_text("\n".join(checksums) + "\n", encoding="utf-8")
     print(f"wrote {MANIFEST.relative_to(REPO)} with {len(ROWS)} rows")
     print(f"wrote checksums for {len(checksums)} files")
 
