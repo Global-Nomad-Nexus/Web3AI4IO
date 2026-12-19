@@ -1,97 +1,77 @@
-name: Sync Hugging Face dataset
-
+name: Restore Hugging Face dataset
 on:
-  schedule:
-    - cron: '37 3 * * *'
-  push:
-    branches: [main]
-  release:
-    types: [published]
-  workflow_run:
-    workflows: ["Build dataset"]
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
-    inputs:
-      collect:
-        description: Collect missing complete UTC days for Base, BNB Chain and TRON
-        type: boolean
-        default: false
-      publish:
-        description: Write verified changes to Hugging Face
-        type: boolean
-        default: false
-
 permissions: {}
-
 jobs:
-  notify:
-    if: >-
-      github.event_name == 'release' && startsWith(github.event.release.tag_name, 'dataset-') &&
-      !github.event.release.prerelease && vars.HF_SYNC_ENABLED == 'true' && github.repository == 'Global-Nomad-Nexus/Web3AI4IO'
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: write
-    steps:
-      - name: Request a sync using the workflow on main
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run sync-huggingface.yml --repo "$GITHUB_REPOSITORY" --ref main -f publish=true
-
   sync:
-    if: >-
-      github.repository == 'Global-Nomad-Nexus/Web3AI4IO' && github.ref == 'refs/heads/main' &&
-      github.event_name != 'release' &&
-      (github.event_name != 'schedule' || vars.HF_COLLECT_ENABLED == 'true') &&
-      (github.event_name != 'workflow_run' ||
-       (github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.path == '.github/workflows/build-dataset.yml' &&
-        contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event.workflow_run.event))) &&
-      (vars.HF_SYNC_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && !inputs.publish))
+    if: github.repository == 'Global-Nomad-Nexus/Web3AI4IO' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 10
+    concurrency: web3ai4io-hf-dataset
     permissions:
       contents: read
-      actions: read
       id-token: write
-    concurrency:
-      group: web3ai4io-hf-dataset
-      queue: max
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          ref: main
-          persist-credentials: false
-          lfs: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
         with:
           python-version: '3.12'
-      - name: Check archived results and sync rules
-        run: make check-release PYTHON=python
       - name: Install Hub client
         run: python -m pip install --no-cache-dir huggingface-hub==1.27.0
-      - name: Fetch the dataset produced on main
-        if: github.event_name == 'workflow_run'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: hf-dataset
-          digest-mismatch: error
-          path: ${{ runner.temp }}/hf-dataset
-          github-token: ${{ github.token }}
-          run-id: ${{ github.event.workflow_run.id }}
-      - name: Check releases and update the existing dataset
+      - name: Restore and verify original dataset file identities
         env:
-          GH_TOKEN: ${{ github.token }}
           HF_OIDC_RESOURCE: datasets/kl41r3/web3ai4io-multichain-launchpad
           HF_HOME: ${{ runner.temp }}/hf
-          BUILD_ID: ${{ github.event.workflow_run.id }}
-          COLLECT: ${{ github.event_name == 'schedule' || inputs.collect }}
-          PUBLISH: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
         run: |
-          args=()
-          if [[ "$COLLECT" == true ]]; then args+=(--collect); fi
-          if [[ "$PUBLISH" == true ]]; then args+=(--publish); fi
-          if [[ -n "$BUILD_ID" ]]; then args+=(--artifact "$RUNNER_TEMP/hf-dataset" --run-id "$BUILD_ID"); fi
-          python dataset/scripts/sync_huggingface.py "${args[@]}"
+          python - <<'PY'
+          import hashlib
+          from pathlib import Path
+          from huggingface_hub import HfApi, CommitOperationAdd, CommitOperationDelete
+
+          api = HfApi()
+          dataset = "kl41r3/web3ai4io-multichain-launchpad"
+          original = "de7376219e3db88e1bacdb00c95ab3c6842bca48"
+          published = "7514e66e89b492af35aac3394a325f04df7eb714"
+          added = {"updates/index.json"} | {
+              "updates/daily-2026-12-17/" + name + ".csv"
+              for name in ("base", "bnb", "tron", "coverage")
+          }
+          card = "README.md"
+
+          def snapshot(ref):
+              info = api.dataset_info(dataset, revision=ref, files_metadata=True)
+              files = {f.rfilename: (f.size, f.blob_id, f.lfs.sha256 if f.lfs else None)
+                       for f in info.siblings}
+              if not info.sha or not files or not all(blob for _, blob, _ in files.values()):
+                  raise ValueError("Incomplete Hub metadata")
+              return info.sha, files, info.private
+
+          def read_card(ref):
+              return Path(api.hf_hub_download(dataset, card, repo_type="dataset", revision=ref)).read_bytes()
+
+          prior, before, privacy = snapshot(original)
+          head, current, live_privacy = snapshot("main")
+          if prior != original or privacy != live_privacy or len(before) != 87:
+              raise ValueError("Unexpected reference metadata")
+          if before == current:
+              print("Already restored", head)
+          else:
+              if head != published or current.keys() - before.keys() != added or before.keys() - current.keys():
+                  raise ValueError("Unexpected Hub head or paths. No write.")
+              if {n for n in before if current[n] != before[n]} != {card}:
+                  raise ValueError("Unexpected change outside the card. No write.")
+              print("Verified only the card and five added paths differ.", flush=True)
+              data = read_card(prior)
+              if before[card][1] != hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest():
+                  raise ValueError("Original card mismatch")
+              operations = [CommitOperationAdd(path_in_repo=card, path_or_fileobj=data)]
+              operations.extend(CommitOperationDelete(path_in_repo=n, is_folder=False) for n in sorted(added))
+              result = api.create_commit(repo_id=dataset, repo_type="dataset", revision="main",
+                  operations=operations, parent_commit=head,
+                  commit_message="Restore dataset card and file inventory to de7376219e3d")
+              head = result.oid
+              print("Restored revision", head, flush=True)
+          actual, restored, visibility = snapshot("main")
+          if actual != head or restored != before or visibility != privacy or read_card(head) != read_card(prior):
+              raise ValueError("Restoration verification failed")
+          print("Verified all", len(before), "original files, card bytes and unchanged visibility at", head)
+          PY
