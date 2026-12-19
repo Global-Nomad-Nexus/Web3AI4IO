@@ -1,0 +1,51 @@
+name: Publish four-chain dataset
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/publish-dataset.yml'
+      - '.github/dataset-sync/**'
+      - 'dataset/**'
+      - 'data/**'
+  schedule:
+    - cron: '43 4 * * *'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish verified changes
+        type: boolean
+        default: true
+permissions:
+  contents: read
+  id-token: write
+concurrency:
+  group: publish-fourchain-hf
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'Global-Nomad-Nexus/Web3AI4IO' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Install the archived serializer and Hub client
+        run: python -m pip install --disable-pip-version-check pyarrow==25.0.1 huggingface-hub==1.27.0
+      - name: Check release integrity and restore available files
+        run: |
+          python -B -m unittest discover -s .github/dataset-sync -p 'test_*.py'
+          python -u .github/dataset-sync/prepare.py --output "$RUNNER_TEMP/stage"
+      - name: Compare and publish using a repository-scoped identity
+        env:
+          HF_HOME: ${{ runner.temp }}/hf
+          HF_OIDC_RESOURCE: datasets/global-nomad-nexus/web3ai4io-multichain-launchpad
+          WRITE: ${{ github.event_name != 'workflow_dispatch' || inputs.publish }}
+        run: |
+          args=()
+          if [[ "$WRITE" == true ]]; then args+=(--publish); fi
+          python .github/dataset-sync/publish.py --stage "$RUNNER_TEMP/stage" --revision "$(git rev-parse HEAD)" "${args[@]}"
